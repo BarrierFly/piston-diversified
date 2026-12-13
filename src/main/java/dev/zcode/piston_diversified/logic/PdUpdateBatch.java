@@ -35,6 +35,17 @@ public final class PdUpdateBatch {
     }
 
     private static final ThreadLocal<PdUpdateBatch> ACTIVE = new ThreadLocal<>();
+    /**
+     * Suspension depth: while positive, updates dispatch normally instead of being collected.
+     *
+     * <p>Used around {@code PistonMovingBlockEntity#finalTick}. A final tick is a settle, not part
+     * of the move stage: the moving piston's own flag-3 write and its explicit {@code
+     * neighborChanged} are the vanilla-equivalent "this cell has arrived" notification, and the
+     * deferred piston must not swallow them. (Delaying them also reordered them past writes that
+     * expect the cell to be settled.) See 审查报告 P3-4 and the 0.3.1 decision to drop finalTick
+     * from the batch entirely.</p>
+     */
+    private static final ThreadLocal<Integer> SUSPENDED = ThreadLocal.withInitial(() -> 0);
 
     private final List<Entry> entries = new ArrayList<>();
 
@@ -42,7 +53,17 @@ public final class PdUpdateBatch {
     }
 
     public static boolean isActive() {
-        return ACTIVE.get() != null;
+        return ACTIVE.get() != null && SUSPENDED.get() == 0;
+    }
+
+    /** Suppresses batching for the duration of {@code action} (restores the previous depth). */
+    public static void suspend(Runnable action) {
+        SUSPENDED.set(SUSPENDED.get() + 1);
+        try {
+            action.run();
+        } finally {
+            SUSPENDED.set(SUSPENDED.get() - 1);
+        }
     }
 
     /** Opens a batch (or joins the one already open). Returns true only for the outermost caller. */

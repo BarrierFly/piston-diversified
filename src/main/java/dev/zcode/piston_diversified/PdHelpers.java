@@ -61,6 +61,21 @@ public final class PdHelpers {
         //?}
     }
 
+    /**
+     * True only for a cell that actually holds fluid as its own block (water/lava source or
+     * flow), not for a waterlogged solid.
+     *
+     * <p>{@code BlockState#getFluidState()} is non-empty for every waterlogged block too
+     * ({@code waterlogged=true} carries a still-water fluid state), so using it as "this cell is
+     * liquid" made 含水台阶 count as open air: the pickaxe piston refused to mine it, the recoil
+     * piston pushed through it instead of recoiling, and the gravity piston's chain ran through
+     * it. The block class is the reliable test — a fluid cell is a {@code LiquidBlock}; a
+     * waterlogged solid is its own block with a fluid state attached.</p>
+     */
+    public static boolean isLiquidCell(net.minecraft.world.level.block.state.BlockState state) {
+        return state.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock;
+    }
+
     /** Whether the entity drops gamerule is enabled (GameRules moved packages across versions). */
     public static boolean entityDropsEnabled(net.minecraft.server.level.ServerLevel level) {
         //? if <1.21.11 {

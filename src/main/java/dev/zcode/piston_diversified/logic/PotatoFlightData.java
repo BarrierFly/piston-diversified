@@ -90,7 +90,11 @@ public class PotatoFlightData extends SavedData {
 
     public static final SavedDataType<PotatoFlightData> TYPE = new SavedDataType<>(
         //? if >=26.1 {
-        PdHelpers.mcId(POTATO_FLIGHT_DATA_ID),
+        // The mod's own namespace, like every other id it writes. The old minecraft: id was a
+        // leftover of the 0.2.0 constructor overload (P3-9). Only the pending flight queue lives
+        // here — flying structures — so losing the association on the first 26.1+ load of an old
+        // save costs at most the remaining glide of a structure already in the air.
+        PdHelpers.id(POTATO_FLIGHT_DATA_ID),
         //?} else {
         PdHelpers.POTATO_FLIGHT_DATA_ID,
         //?}

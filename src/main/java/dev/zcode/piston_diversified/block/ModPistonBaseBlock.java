@@ -5,6 +5,7 @@ import dev.zcode.piston_diversified.PdHelpers;
 import dev.zcode.piston_diversified.duck.PistonDuck;
 import dev.zcode.piston_diversified.entity.PickaxePistonBlockEntity;
 import dev.zcode.piston_diversified.logic.PdResolver;
+import dev.zcode.piston_diversified.logic.PdUpdateBatch;
 import com.google.common.collect.Maps;
 import java.util.List;
 import java.util.Map;
@@ -435,11 +436,20 @@ public abstract class ModPistonBaseBlock extends PistonBaseBlock {
         level.setBlock(pos, extendedState, 67);
         if (!this.isSilent()) {
             level.playSound(null, pos, SoundEvents.PISTON_EXTEND, SoundSource.BLOCKS, 0.5F, PdHelpers.pdRandom(level).nextFloat() * 0.25F + 0.6F);
-            level.gameEvent(GameEvent.BLOCK_ACTIVATE, pos, GameEvent.Context.of(extendedState));
+            this.extendGameEvent(level, pos, extendedState);
         }
         if (level instanceof ServerLevel serverLevel) {
             this.afterExtendExecuted(serverLevel, pos, direction);
         }
+    }
+
+    /** Vanilla's extend game event; 1.19.4 has the dedicated piston event instead. */
+    protected void extendGameEvent(Level level, BlockPos pos, BlockState extendedState) {
+        //? if <1.20.2 {
+        level.gameEvent(GameEvent.PISTON_EXTEND, pos, GameEvent.Context.of(extendedState));
+        //?} else {
+        level.gameEvent(GameEvent.BLOCK_ACTIVATE, pos, GameEvent.Context.of(extendedState));
+        //?}
     }
 
     /**
@@ -454,12 +464,42 @@ public abstract class ModPistonBaseBlock extends PistonBaseBlock {
      * Retract with an optional pull veto/mandate: {@code pullOverride} = null keeps the vanilla
      * pull decision, TRUE forces the sticky pull, FALSE forbids it (墙并 coordinated retracts
      * hand every member the group's verdict).
+     *
+     * <p>Order mirrors vanilla: the head cell's still-flying moving piston is final-ticked first,
+     * unconditionally. Vanilla does that before it writes anything (`PistonBaseBlock`:176-179 on
+     * 1.21.11, :184-187 on 1.19.4); skipping it left the outgoing head's moving piston in front, so
+     * the sticky pull's resolver walked into an unpushable moving piston and dropped the pull, and a
+     * 1-tick pulse left the piston head standing in the front cell two ticks longer than vanilla
+     * (P1-6 / P2-3).</p>
+     *
+     * <p>The head itself is then cleared in one of two ways, exactly as vanilla splits it: a pull
+     * goes on to {@code moveBlocks}, which clears the head with a no-update write (vanilla flag
+     * 276) because a push-resistant head would fail the resolver; a plain removal goes through
+     * {@code removeBlock}, which does carry the shape update and first-order neighbour update the
+     * head's disappearance owes its surroundings. Clearing it up front for <em>both</em> paths (as
+     * this used to) made that {@code removeBlock} a no-op on an already-air cell, so every modded
+     * piston silently dropped the head-removal updates — the redstone end rod's lamp and an
+     * observer beside the head cell both stayed stale (P1-7).</p>
      */
     protected void executeRetract(Level level, BlockPos pos, Direction direction, BlockState state, int id, Boolean pullOverride) {
-        // A piston head is push-resistant, so any resolver that runs while it still sits in front
-        // of the base fails on it. Vanilla's retract therefore clears the head before resolving;
-        // variants that pre-check their pull (递推黏塞, 墙并黏塞) must clear it themselves too.
-        this.clearHeadCell(level, pos, direction);
+        BlockPos frontPos = pos.relative(direction);
+        // 1. finish the outgoing head's moving piston, unconditionally (vanilla's first step).
+        // Skipping it left the outgoing head's moving piston in front of the base: a sticky pull's
+        // resolver then walked into an unpushable moving piston and dropped the pull (P1-6), and a
+        // 1-tick pulse kept the head in the front cell two ticks longer than vanilla (P2-3).
+        // A final tick settles the cell — its updates are never part of a deferred move's batch.
+        this.finalTickFrontCell(level, frontPos);
+        // 2. the sticky pull decision, read before anything is written (vanilla's sticky branch)
+        BlockPos secondPos = this.retractPullSource(pos, direction, state);
+        BlockState secondState = level.getBlockState(secondPos);
+        boolean secondExtending = this.sticky
+            && secondState.is(Blocks.MOVING_PISTON)
+            && level.getBlockEntity(secondPos) instanceof PistonMovingBlockEntity secondBe
+            && secondBe.getDirection() == direction
+            && secondBe.isExtending();
+        boolean pulls = secondExtending
+            ? this.pullOnInstantRetract()
+            : this.sticky && this.stickyPullDecision(level, secondPos, direction, id, pullOverride, secondState);
         // The retract animation replaces the base with a source moving piston, which the LevelMixin
         // carry hook skips (it looks "backwards along the slide", which here is the head cell, not
         // the data). Capture the 镐活塞 stack before the base block entity is destroyed.
@@ -486,55 +526,67 @@ public abstract class ModPistonBaseBlock extends PistonBaseBlock {
         level.setBlockEntity(retractBe);
         level.updateNeighborsAt(pos, movingState.getBlock());
         movingState.updateNeighbourShapes(level, pos, 2);
-        if (this.sticky) {
-            BlockPos secondPos = this.retractPullSource(pos, direction, state);
-            BlockState secondState = level.getBlockState(secondPos);
-            boolean instantSecond = false;
-            if (secondState.is(Blocks.MOVING_PISTON)
-                && level.getBlockEntity(secondPos) instanceof PistonMovingBlockEntity secondBe
-                && secondBe.getDirection() == direction
-                && secondBe.isExtending()) {
-                secondBe.finalTick();
-                instantSecond = true;
-            }
-
-            if (instantSecond && this.pullOnInstantRetract()) {
-                // 蜂蜜活塞: the second cell just solidified — pull it back instead of leaving it behind.
-                this.moveBlocks(level, pos, direction, false, state);
-            } else if (!instantSecond) {
-                boolean mayPull;
-                if (pullOverride != null) {
-                    mayPull = pullOverride; // coordinated retract: the group already decided
-                } else {
-                    mayPull = id == 1
-                        && ((!secondState.isAir()
-                            && isPushable(secondState, level, secondPos, direction.getOpposite(), false, direction)
-                            && (secondState.getPistonPushReaction() == PushReaction.NORMAL
-                                || secondState.is(Blocks.PISTON)
-                                || secondState.is(Blocks.STICKY_PISTON)))
-                            || this.pullsWithoutPullableSource());
-                }
-                if (id != 1 && this.pullOnInstantRetract()) {
-                    // 蜂蜜活塞: vanilla would drop the block here (type 2) — pull instead; if the
-                    // pull fails the head is still removed, matching the vanilla end state.
-                    this.moveBlocks(level, pos, direction, false, state);
-                } else if (!mayPull) {
-                    level.removeBlock(pos.relative(direction), false);
-                } else {
-                    this.moveBlocks(level, pos, direction, false, state);
-                }
-            }
-        } else {
-            level.removeBlock(pos.relative(direction), false);
+        if (secondExtending) {
+            // vanilla final-ticks the still-flying second cell here and (unless the pull is forced)
+            // leaves the already-solidified head standing in front
+            this.finalTickFrontCell(level, secondPos);
+        }
+        if (pulls) {
+            // the pull's moveBlocks clears the head itself — a no-update write, like vanilla
+            this.moveBlocks(level, pos, direction, false, state);
+        } else if (!secondExtending) {
+            // plain removal: carries the shape update and the first-order neighbour update around
+            // the head cell that the head's disappearance owes its surroundings
+            level.removeBlock(frontPos, false);
         }
 
         if (!this.isSilent()) {
             level.playSound(null, pos, SoundEvents.PISTON_CONTRACT, SoundSource.BLOCKS, 0.5F, PdHelpers.pdRandom(level).nextFloat() * 0.15F + 0.6F);
-            level.gameEvent(GameEvent.BLOCK_DEACTIVATE, pos, GameEvent.Context.of(movingState));
+            this.retractGameEvent(level, pos, movingState);
         }
         if (level instanceof ServerLevel serverLevel) {
             this.afterRetractExecuted(serverLevel, pos, direction);
         }
+    }
+
+    /**
+     * Runs a moving piston's {@code finalTick} outside any deferred batch: the settle's own
+     * updates are vanilla-timed and must not be replayed at a stage tail (P3-4).
+     */
+    protected final void finalTickFrontCell(Level level, BlockPos cellPos) {
+        if (level.getBlockEntity(cellPos) instanceof PistonMovingBlockEntity movingBe) {
+            PdUpdateBatch.suspend(movingBe::finalTick);
+        }
+    }
+
+    /** Vanilla's retract game event; 1.19.4 has the dedicated piston event instead. */
+    private void retractGameEvent(Level level, BlockPos pos, BlockState movingState) {
+        //? if <1.20.2 {
+        level.gameEvent(GameEvent.PISTON_CONTRACT, pos, GameEvent.Context.of(movingState));
+        //?} else {
+        level.gameEvent(GameEvent.BLOCK_DEACTIVATE, pos, GameEvent.Context.of(movingState));
+        //?}
+    }
+
+    /**
+     * Vanilla's sticky-pull decision (the {@code !bl2} branch of the vanilla retract), given that
+     * the pull source is not a still-extending moving piston.
+     */
+    private boolean stickyPullDecision(Level level, BlockPos secondPos, Direction direction, int id,
+                                       Boolean pullOverride, BlockState secondState) {
+        if (id != 1) {
+            // 瞬推 (type 2): vanilla drops the head instead of pulling
+            return this.pullOnInstantRetract();
+        }
+        if (pullOverride != null) {
+            return pullOverride; // coordinated retract: the group already decided
+        }
+        return (!secondState.isAir()
+                && isPushable(secondState, level, secondPos, direction.getOpposite(), false, direction)
+                && (secondState.getPistonPushReaction() == PushReaction.NORMAL
+                    || secondState.is(Blocks.PISTON)
+                    || secondState.is(Blocks.STICKY_PISTON)))
+            || this.pullsWithoutPullableSource();
     }
 
     private void markFast(BlockEntity be) {
@@ -582,7 +634,10 @@ public abstract class ModPistonBaseBlock extends PistonBaseBlock {
         if (frontState.getBlock() instanceof PistonHeadBlock) {
             // instanceof, not a registry check: our modded heads must clear the way too,
             // otherwise the vanilla resolver treats them as obstacles and the pull fails.
-            level.setBlock(frontPos, Blocks.AIR.defaultBlockState(), SYNC_RETRACT);
+            // Marked internal: on 1.19.4 the write runs the head's onRemove regardless of flags,
+            // and that hook would destroy the base we are retracting (P1-8 guard).
+            ModPistonHeadBlock.runInternalHeadRemoval(() ->
+                level.setBlock(frontPos, Blocks.AIR.defaultBlockState(), SYNC_RETRACT));
             if (frontState.getBlock() instanceof ModPistonHeadBlock modHead) {
                 modHead.pdAfterHeadRemovedWithoutUpdate(level, frontPos, frontState);
             }

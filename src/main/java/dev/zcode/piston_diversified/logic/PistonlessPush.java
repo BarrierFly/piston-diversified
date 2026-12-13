@@ -41,10 +41,30 @@ public final class PistonlessPush {
         static final Result FAILURE = new Result(false, List.of());
     }
 
+    /**
+     * Push the structure starting at {@code fromPos.relative(pushDirection)}, treating
+     * {@code fromPos} as the cell the move pivots on (the piston base).
+     */
     public static Result execute(Level level, BlockPos fromPos, Direction pushDirection,
                                  boolean allowStickiness, boolean destroyFragile, boolean destroyTnt) {
+        return execute(level, fromPos.relative(pushDirection), fromPos, pushDirection,
+            allowStickiness, destroyFragile, destroyTnt);
+    }
+
+    /**
+     * Push the structure rooted at an explicit start cell.
+     *
+     * <p>{@code excludePos} is the cell the move pivots on and must be the one no structure may
+     * ever claim — the piston base. Every caller used to hand in a position that was then also
+     * taken as the pivot, so callers whose pivot differs from their start cell (拐推's sideways
+     * push, 递推黏塞's bent pull) left the real base inside the structure: the base was pushed or
+     * pulled away with the blocks and the move then wrote a fresh one back at the old cell, i.e.
+     * the piston was duplicated (P0-3 / P1-5).</p>
+     */
+    public static Result execute(Level level, BlockPos startPos, BlockPos excludePos, Direction pushDirection,
+                                 boolean allowStickiness, boolean destroyFragile, boolean destroyTnt) {
         ModPistonStructureResolver resolver = new ModPistonStructureResolver(
-            level, fromPos, pushDirection, true, allowStickiness, destroyFragile, destroyTnt
+            level, startPos, pushDirection, excludePos, allowStickiness, destroyFragile, destroyTnt
         );
         if (!resolver.resolve()) {
             return Result.FAILURE;

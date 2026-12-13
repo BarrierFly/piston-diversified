@@ -627,13 +627,15 @@ def potato_blocked_no_loss(rcon):
     clear_rig(rcon)
     rcon.cmd("setblock %s piston_diversified:potato_piston[facing=east,extended=false]" % _pos(BASE))
     rcon.cmd("setblock %s minecraft:obsidian" % _pos(FRONT))
-    rcon.cmd("setblock %s redstone_block" % _pos(POWER))
-    # a chest immediately ahead: the flight cannot continue, so the structure must stay put
+    # the chest goes in BEFORE the power: placing it after the piston has already fired raced the
+    # very tick the structure started flying, and the chest then overwrote the flying obsidian
     rcon.cmd("setblock %s minecraft:chest" % _pos((2, 100, 0)))
+    rcon.cmd("setblock %s redstone_block" % _pos(POWER))
     time.sleep(3.0)
     results = [
         ("unpushable block survived a blocked push (no silent overwrite)",
          rcon.has_block(FRONT, "minecraft:obsidian")),
+        ("the chest still blocks the flight", rcon.has_block((2, 100, 0), "minecraft:chest")),
     ]
     rcon.cmd("setblock %s air" % _pos(POWER))
     time.sleep(0.5)
@@ -836,6 +838,261 @@ def opposing_piston_pair(rcon):
     time.sleep(0.5)
     rcon.cmd("setblock 5 100 0 air")
     clear_rig(rcon)
+    return results
+
+
+# --------------------------------------------------------------------------- 0.3.2 regressions
+# The 0.3.1 feature check (审查报告-活塞多样化-0.3.1功能核对.md §十一) listed these gaps; each
+# case below covers one of them and fails against 0.3.1.
+
+@register_v2("turn push x sticky block: no duplicated base")
+def turn_push_no_duplication(rcon):
+    """P0-3: the sideways resolver used a derived cell as its 'piston', so the real base joined the
+    structure — it was pushed sideways and a fresh one written back at the old cell."""
+    results = []
+    for variant, sticky_block in (("turn_push_piston", "minecraft:slime_block"),
+                                  ("turn_push_piston", "minecraft:honey_block"),
+                                  ("turn_push_sticky_piston", "minecraft:slime_block"),
+                                  ("turn_push_sticky_piston", "minecraft:honey_block")):
+        clear_rig(rcon)
+        rcon.cmd("setblock %s piston_diversified:%s[facing=east,extended=false,bend=north]" % (_pos(BASE), variant))
+        rcon.cmd("setblock %s %s" % (_pos(FRONT), sticky_block))
+        rcon.cmd("setblock %s redstone_block" % _pos(POWER))
+        moved = False
+        for _ in range(60):
+            if rcon.has_block((1, 100, -1), sticky_block):
+                moved = True
+                break
+            time.sleep(0.1)
+        rcon.cmd("setblock %s air" % _pos(POWER))
+        for _ in range(60):
+            if rcon.has_block(BASE, "piston_diversified:%s[extended=false]" % variant):
+                break
+            time.sleep(0.1)
+        time.sleep(0.6)
+        bases = sum(1 for x in range(-3, 4) for y in range(99, 102) for z in range(-3, 4)
+                    if rcon.has_block((x, y, z), "piston_diversified:%s" % variant))
+        results.append(("%s + %s: pushed one cell sideways" % (variant, sticky_block), moved))
+        results.append(("%s + %s: still exactly one base (found %d)" % (variant, sticky_block, bases),
+                        bases == 1))
+    clear_rig(rcon)
+    return results
+
+
+@register_v2("recursive sticky: glued structure comes home whole")
+def recursive_sticky_connected_structure(rcon):
+    """P1-5: the bent pull tacked the second cell on as its 'piston', so that cell was skipped in
+    the sticky back-walk — the glue chain was left behind instead of being pulled home."""
+    clear_rig(rcon)
+    rcon.cmd("setblock %s piston_diversified:recursive_sticky_piston[facing=east,extended=false]" % _pos(BASE))
+    rcon.cmd("setblock %s minecraft:slime_block" % _pos(FRONT))
+    rcon.cmd("setblock 2 100 0 minecraft:stone")
+    rcon.cmd("setblock %s redstone_block" % _pos(POWER))
+    # powered: the arm telescopes out, slime + stone travel together
+    out = False
+    for _ in range(200):
+        for x in range(2, 26):
+            if rcon.has_block((x, 100, 0), "minecraft:slime_block") and rcon.has_block((x + 1, 100, 0), "minecraft:stone"):
+                out = True
+                break
+        if out:
+            break
+        time.sleep(0.1)
+    rcon.cmd("setblock %s air" % _pos(POWER))
+    # unpowered: both come back to the head cell and the cell after it, still glued
+    home = False
+    for _ in range(300):
+        if rcon.has_block(FRONT, "minecraft:slime_block") and rcon.has_block((2, 100, 0), "minecraft:stone"):
+            home = True
+            break
+        time.sleep(0.1)
+    results = [("slime + stone telescoped out together", out),
+               ("sticky retract brought the glue chain home whole", home),
+               ("the stone did not stay out at the tip",
+                not rcon.has_block((13, 100, 0), "minecraft:stone"))]
+    clear_rig(rcon)
+    return results
+
+
+@register_v2("honey piston: 1-tick pulse pulls the second cell back")
+def honey_short_pulse(rcon):
+    """P1-6 / P2-3: the front cell's flying moving piston has to be final-ticked before a retract
+    decides anything, exactly like vanilla. Without it the honey pull read as 瞬推 and dropped the
+    block, and every sticky piston held its head in the front cell two ticks too long.
+
+    The pulse is made by two 0-tick scheduled-tick pistons placed back to back: the first extending
+    powers the second, whose own 0gt tick fires a retract whose third cell is the honey piston. This
+    is timing-safe on every node without a client-side tick stepping command."""
+    clear_rig(rcon)
+    # pulse driver: a 0-tick piston in front of another; the second one's head cell is left air so
+    # its retract can run on the same tick the first one extends.
+    rcon.cmd("setblock -2 100 0 piston_diversified:st_piston[facing=east,extended=false]")
+    rcon.cmd("setblock -1 100 0 piston_diversified:st_piston[facing=east,extended=false]")
+    rcon.cmd("setblock %s piston_diversified:honey_piston[facing=east,extended=false]" % _pos(BASE))
+    rcon.cmd("setblock %s minecraft:stone" % _pos(FRONT))
+    rcon.cmd("setblock -2 101 0 redstone_block")
+    pulled = False
+    final_pos = None
+    for _ in range(120):
+        for x in (1, 2):
+            if rcon.has_block((x, 100, 0), "minecraft:stone"):
+                final_pos = x
+                break
+        if final_pos == 1:
+            pulled = True
+            break
+        if final_pos == 2:
+            break
+        time.sleep(0.1)
+    results = [("the 1-tick pulse left the block at the head cell (pulled back, not at +2)", pulled)]
+    rcon.cmd("setblock -2 101 0 air")
+    time.sleep(0.6)
+    clear_rig(rcon)
+    return results
+
+
+@register_v2("retract: the head cell honours its neighbours")
+def retract_head_updates(rcon):
+    """P1-7 (and the wider head-removal update loss): a sand block on an upward piston's head must
+    lose its support when the piston retracts, exactly as it does on a vanilla piston."""
+    upward_power = (-1, 100, 0)  # beside the base: (0,101,0) is the head cell of an upward piston
+    results = []
+    for piston, head in (("minecraft:piston", "minecraft:piston_head"),
+                         ("piston_diversified:deferred_piston", "piston_diversified:deferred_piston_head"),
+                         ("piston_diversified:qc_piston", "piston_diversified:qc_piston_head"),
+                         ("piston_diversified:silent_piston", "piston_diversified:silent_piston_head")):
+        clear_rig(rcon)
+        rcon.cmd("setblock %s %s[facing=up,extended=false]" % (_pos(BASE), piston))
+        rcon.cmd("setblock %s redstone_block" % _pos(upward_power))
+        out = False
+        for _ in range(60):
+            if rcon.has_block((0, 101, 0), head):
+                out = True
+                break
+            time.sleep(0.1)
+        time.sleep(0.3)
+        rcon.cmd("setblock 0 102 0 minecraft:sand")
+        time.sleep(0.6)
+        supported = rcon.has_block((0, 102, 0), "minecraft:sand")
+        rcon.cmd("setblock %s air" % _pos(upward_power))
+        time.sleep(1.5)
+        results.append(("%s extended, sand rests on the head" % piston, out and supported))
+        results.append(("%s retracted, the sand lost its support" % piston,
+                        not rcon.has_block((0, 102, 0), "minecraft:sand")))
+    clear_rig(rcon)
+    return results
+
+
+@register_v2("waterlogged solids are blocks, not liquid")
+def waterlogged_is_solid(rcon):
+    """P2-4: getFluidState() is non-empty on a waterlogged block, which made the pickaxe piston
+    refuse it, the recoil piston push through it and the gravity piston's chain run through it."""
+    results = []
+    # pickaxe piston: a waterlogged stone slab in front must be mined, not carried
+    clear_rig(rcon)
+    rcon.cmd("setblock %s piston_diversified:pickaxe_piston[facing=east,extended=false]" % _pos(BASE))
+    rcon.cmd("setblock %s minecraft:stone_slab[type=bottom,waterlogged=true]" % _pos(FRONT))
+    rcon.cmd("setblock %s redstone_block" % _pos(POWER))
+    mined = False
+    for _ in range(40):
+        if rcon.has_block(FRONT, "piston_diversified:pickaxe_piston_head"):
+            mined = True
+            break
+        time.sleep(0.1)
+    results.append(("pickaxe piston mines a waterlogged slab (head slid out)", mined))
+    results.append(("the slab is gone rather than pushed ahead",
+                    not rcon.has_block((2, 100, 0), "minecraft:stone_slab")))
+    rcon.cmd("setblock %s air" % _pos(POWER))
+    clear_rig(rcon)
+
+    # recoil piston: a waterlogged slab blocks the front, so the base recoils
+    rcon.cmd("setblock %s piston_diversified:recoil_piston[facing=east,extended=false]" % _pos(BASE))
+    rcon.cmd("setblock %s minecraft:stone_slab[type=bottom,waterlogged=true]" % _pos(FRONT))
+    rcon.cmd("setblock %s redstone_block" % _pos(POWER))
+    recoiled = False
+    for _ in range(40):
+        if rcon.has_block(BEHIND, "piston_diversified:recoil_piston") and rcon.has_block(BASE, "piston_diversified:recoil_piston_head"):
+            recoiled = True
+            break
+        time.sleep(0.1)
+    results.append(("recoil piston recoils from a waterlogged slab", recoiled))
+    results.append(("the slab stayed in place",
+                    rcon.has_block(FRONT, "minecraft:stone_slab[type=bottom,waterlogged=true]")))
+    rcon.cmd("setblock %s air" % _pos(POWER))
+    clear_rig(rcon)
+
+    # gravity piston: the downward chain must stop at a waterlogged slab
+    rcon.cmd("setblock %s piston_diversified:gravity_piston[facing=down,extended=false]" % _pos(BASE))
+    rcon.cmd("setblock 0 98 0 minecraft:stone_slab[type=bottom,waterlogged=true]")
+    rcon.cmd("setblock %s redstone_block" % _pos(POWER))
+    time.sleep(1.6)
+    results.append(("gravity chain stopped at the waterlogged slab",
+                    rcon.has_block((0, 99, 0), "piston_diversified:gravity_piston_head")
+                    and rcon.has_block((0, 98, 0), "minecraft:stone_slab[type=bottom,waterlogged=true]")))
+    rcon.cmd("setblock %s air" % _pos(POWER))
+    rcon.cmd("fill 0 95 0 0 104 0 air")
+    clear_rig(rcon)
+    return results
+
+
+@register_v2("hooded piston: the hood face is a sticky barrier for the potato rules")
+def potato_hood_barrier(rcon):
+    """P2-5: rule 3 used to drag a hooded piston along with a slime structure."""
+    clear_rig(rcon)
+    rcon.cmd("setblock %s piston_diversified:potato_piston[facing=east,extended=false]" % _pos(BASE))
+    rcon.cmd("setblock %s minecraft:slime_block" % _pos(FRONT))
+    rcon.cmd("setblock 1 100 1 piston_diversified:hooded_piston[facing=north,extended=false]")
+    rcon.cmd("setblock %s minecraft:chest" % _pos((7, 100, 0)))
+    rcon.cmd("setblock %s redstone_block" % _pos(POWER))
+    moved = False
+    for _ in range(120):
+        for x in range(2, 7):
+            if rcon.has_block((x, 100, 0), "minecraft:slime_block"):
+                moved = True
+                break
+        if moved:
+            break
+        time.sleep(0.1)
+    results = [
+        ("slime structure moved", moved),
+        ("the hooded piston was NOT dragged along (hood barrier)",
+         rcon.has_block((1, 100, 1), "piston_diversified:hooded_piston")),
+    ]
+    rcon.cmd("setblock %s air" % _pos(POWER))
+    time.sleep(0.5)
+    clear_rig(rcon)
+    return results
+
+
+@register_v2("removing a modded head removes its base")
+def head_removal_destroys_base(rcon):
+    """P1-8: on 1.19.4 the vanilla head's onRemove only recognises the vanilla pistons."""
+    results = []
+    for base, head in (("piston_diversified:qc_piston", "piston_diversified:qc_piston_head"),
+                       ("piston_diversified:honey_piston", "piston_diversified:honey_piston_head")):
+        clear_rig(rcon)
+        rcon.cmd("setblock %s %s[facing=east,extended=false]" % (_pos(BASE), base))
+        rcon.cmd("setblock %s redstone_block" % _pos(POWER))
+        out = False
+        for _ in range(60):
+            if rcon.has_block(FRONT, head):
+                out = True
+                break
+            time.sleep(0.1)
+        rcon.cmd("setblock %s air" % _pos(POWER))
+        time.sleep(0.8)
+        rcon.cmd("setblock %s %s[facing=east,extended=false]" % (_pos(BASE), base))
+        rcon.cmd("setblock %s redstone_block" % _pos(POWER))
+        for _ in range(60):
+            if rcon.has_block(FRONT, head):
+                break
+            time.sleep(0.1)
+        rcon.cmd("setblock %s air" % _pos(FRONT))
+        time.sleep(1.2)
+        results.append(("%s: head removed, base gone too (extended=%s)"
+                        % (base, out), not rcon.has_block(BASE, base)))
+        rcon.cmd("setblock %s air" % _pos(POWER))
+        clear_rig(rcon)
     return results
 
 

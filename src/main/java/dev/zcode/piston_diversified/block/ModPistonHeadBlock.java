@@ -94,6 +94,58 @@ public class ModPistonHeadBlock extends PistonHeadBlock {
             level.destroyBlock(behindPos, true);
         }
     }
+
+    /**
+     * No-op on 1.20.3+: the head's removal hook is {@code affectNeighborsAfterRemoval}, which the
+     * chunk write only calls for flags carrying bit 1 or bit 64 — and the mod's internal head
+     * writes use {@code SYNC_RETRACT} (no such bit), so they never reach it.
+     */
+    public static void runInternalHeadRemoval(Runnable action) {
+        action.run();
+    }
+    //?} else {
+    /**
+     * Depth of "the piston itself is taking its head down" (head → rod, pull-path clear).
+     *
+     * <p>On 1.21+ those writes use {@code SYNC_RETRACT} (276), which carries neither bit 1 nor
+     * bit 64, so the chunk write never calls {@code affectNeighborsAfterRemoval} — the base is
+     * untouched. 1.19.4 has no such flag: every {@code setBlock} runs {@code onRemove}, so the
+     * base-destruction below would fire on the mod's own internal head replacements and delete a
+     * perfectly healthy base (递推活塞 lost its base the moment the old head became a rod). This
+     * flag marks those writes as internal; a real removal (player, explosion, command) is not
+     * wrapped and still destroys the base.</p>
+     */
+    private static final ThreadLocal<Integer> INTERNAL_REMOVAL = ThreadLocal.withInitial(() -> 0);
+
+    /** Marks the head removals in {@code action} as the piston's own internal writes. */
+    public static void runInternalHeadRemoval(Runnable action) {
+        INTERNAL_REMOVAL.set(INTERNAL_REMOVAL.get() + 1);
+        try {
+            action.run();
+        } finally {
+            INTERNAL_REMOVAL.set(INTERNAL_REMOVAL.get() - 1);
+        }
+    }
+
+    /**
+     * 1.19.4 has no {@code affectNeighborsAfterRemoval}; the vanilla head destroys its base from
+     * {@code onRemove}, whose private {@code isFittingBase} only recognises the two vanilla
+     * pistons — a modded base therefore survived its head being removed. Same body, answered by
+     * this class's own {@link #isFittingBase} instead (P1-8).
+     */
+    @Override
+    public void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean movedByPiston) {
+        if (!state.is(newState.getBlock())) {
+            super.onRemove(state, level, pos, newState, movedByPiston);
+            if (INTERNAL_REMOVAL.get() > 0) {
+                return; // the piston is swapping its own head; the base is not going anywhere
+            }
+            BlockPos behindPos = pos.relative(state.getValue(FACING).getOpposite());
+            if (this.isFittingBase(state, level.getBlockState(behindPos))) {
+                level.destroyBlock(behindPos, true);
+            }
+        }
+    }
     //?}
 
     @Override

@@ -1,8 +1,8 @@
 # Piston Diversified / 活塞多样化
 
-A Fabric mod that adds piston variants. **Mod v3** ship 5 more pistons (hooded ×2, deferred ×2, opposing) on top of the 33 of v1/v2. Current release: **0.3.1** (1.19.4 / 1.21.10 / 1.21.11 / 26.2).
+A Fabric mod that adds piston variants. **Mod v3** ship 5 more pistons (hooded ×2, deferred ×2, opposing) on top of the 33 of v1/v2. Current release: **0.3.2** (1.19.4 / 1.21.10 / 1.21.11 / 26.2).
 
-一个添加活塞变种的 Fabric 模组。**mod v3** 在 v1/v2 的 33 种之上再实装 5 种（带罩×2、全更新置后×2、对推）。当前版本：**0.3.1**（1.19.4 / 1.21.10 / 1.21.11 / 26.2）。
+一个添加活塞变种的 Fabric 模组。**mod v3** 在 v1/v2 的 33 种之上再实装 5 种（带罩×2、全更新置后×2、对推）。当前版本：**0.3.2**（1.19.4 / 1.21.10 / 1.21.11 / 26.2）。
 
 ## Piston list / 活塞列表 (v1)
 
@@ -116,16 +116,23 @@ Gamerule / 规则：`potato_push_limit` (default 32, range 1–1024) caps the po
 ## Compatibility notes / 兼容性说明
 
 - The deferred (全更新置后) piston's batching is deliberately global while one of its move stages is open: every neighbour update emitted in that window — including ones from third-party logic another piston or block triggers — is collected and replayed at the stage tail. This matches the planned "defer everything inside the stage" behaviour, but it is a cross-mod assumption worth knowing. 全更新置后活塞的延后批次在阶段内是全局的：阶段期间任何第三方逻辑发出的邻居更新也会入批延后到阶段末回放。
+- Moving-piston `finalTick` (a flying cell settling) is **not** batched even inside such a stage: its flag-3 write and neighbour update go out immediately, exactly where vanilla puts them (0.3.2). 移动活塞的 `finalTick`（飞行格落位）**不**入批：其 flag 3 写入与自身邻居更新按原版时点即发（0.3.2）。
+- The potato piston's hood barrier applies to connection rules 2/3 only for a *plain* hood face; the 带罩黏塞's own five sticky faces keep rule 3 (the plan's "隔断只对非自家的黏性面生效")（0.3.2 落地）. 马铃薯活塞的罩面隔断只作用于**非黏性**罩面；带罩黏塞自身五面黏的规则 3 仍然生效（0.3.2 落地）。
 
 ## Testing / 测试
 
-`tools/piston_testbed.py` boots a headless dev server over RCON and asserts piston behaviour (data-file parse check plus 32 cases) on all four version nodes.
+Recent test coverage / 最近覆盖：
+
+- Waterlogged-block handling in the pickaxe / recoil / gravity pistons now counts a waterlogged solid as a block (P2-4). 镐/后坐/重力活塞把含水方块当普通方块。
+- The potato piston's rule 3 stops at a plain hood face; the 带罩黏塞's own sticky faces still glue (P2-5). 马铃薯规则 3 在非黏性罩面处隔断；带罩黏塞自身五面黏照常。
+
+`tools/piston_testbed.py` boots a headless dev server over RCON and asserts piston behaviour (data-file parse check plus 39 cases, including the 0.3.2 regression set) on all four version nodes.
 
 ```bash
 python tools/piston_testbed.py --start --version 1.21.11
 ```
 
-`tools/piston_testbed.py` 启动无头开发服并通过 RCON 断言活塞行为（数据文件解析检查 + 32 项用例），四个版本节点均已跑通。
+`tools/piston_testbed.py` 启动无头开发服并通过 RCON 断言活塞行为（数据文件解析检查 + 39 项用例，含 0.3.2 回归组）。
 
 ## Conversions / 转换
 
@@ -140,6 +147,22 @@ All textures are derived from the vanilla jar by `tools/gen_assets.py` (also gen
 所有贴图由 `tools/gen_assets.py` 从原版 jar 派生生成，同脚本生成模型/配方/战利品表/语言/图标。
 
 ## Changelog / 更新日志
+
+### 0.3.2
+
+- Fixed / 修复（P0-3 / P1-5）：拐推活塞/黏塞与递推黏塞把派生格当成了"活塞位"传给结构解析器，真正的底座因此进入结构——侧推/斜拉会把底座一起带走，执行阶段又在新原位写回一个底座，于是**每伸一次就多出一个活塞**。`PistonlessPush.execute` 与解析器现在接受显式的排除位，拐推、递推黏塞及后坐全部传真实底座。The sideways resolver's "piston" was a derived cell, so the real base joined the structure and got duplicated on every push; the resolver and the piston-less push now take an explicit excluded cell.
+- Fixed / 修复（P1-6 / P2-3）：收回时没有先结束前沿格仍在飞行的移塞（原版第一步就做），导致 1 刻脉冲下蜂蜜活塞的瞬推拉回失效、所有黏性活塞的活塞头在前沿格多待 2 刻。现在收回无条件先对该格 `finalTick`。Retracts now finish the front cell's flying moving piston first, exactly like vanilla.
+- Fixed / 修复（P1-7）：**所有**模组活塞在不拉回的收回路径上都丢掉了头清除本该发出的形状更新与一阶邻居更新（无更新清头让后面的 `removeBlock` 变成空操作）——红石端杆旁边的红石灯因此一直亮着。现在按原版分流：拉回路径无更新清头（供解析器让位），非拉回路径走 `removeBlock`（带更新）；红石端杆的二阶广播保留。Every modded piston lost the head-removal updates on the non-pull retract path — a lamp beside the redstone end rod stayed lit. The head is now cleared vanilla's way on each path, and the redstone head keeps its second-order burst.
+- Fixed / 修复（P1-8）：1.19.4 移除外加活塞头不销毁底座（原版头只认自己的两种活塞）。补了 `onRemove` 覆盖。On 1.19.4 a removed modded head left its base behind; an `onRemove` override now uses the mod's own base check.
+- Fixed / 修复（P2-4）：含水方块被当成液体（镐活塞不挖、后坐活塞推穿、重力活塞穿过）。现在只把真正的液体方块（`LiquidBlock`）当流体。Waterlogged solids counted as liquid; only real fluid cells count now.
+- Fixed / 修复（P2-5）：马铃薯活塞规则 3 未受罩面隔断，黏液结构会把带罩活塞一起拖走。现在罩面在规则 2/3 上是隔断（带罩黏塞自身五面黏不受影响）。Potato rule 3 now respects the hood barrier.
+- Fixed / 修复（P3-4）：全更新置后(黏)活塞不再把 `finalTick`（前沿/二格移塞落位）的更新并入批次，它们在批次外按原版时点即发。The deferred piston no longer batches `finalTick` updates.
+- Fixed / 修复（P3-5）：1.19.4 的游戏事件改回 `PISTON_EXTEND` / `PISTON_CONTRACT`，与原版一致（影响振动频率/幽匿感测体）。1.19.4 emits the dedicated piston game events again.
+- Fixed / 修复（P3-6）：1.19.4 风弹活塞的手动回退补上蜂巢/蜂箱（怒气范围内的蜜蜂）。The 1.19.4 wind-charge fallback now angers bees around a beehive too.
+- Fixed / 修复（P3-7）：镐活塞的掉落现在经原版战利品表（`survives_explosion` 生效），携带镐在放置时先写入再去判定首次伸缩。The pickaxe piston's drops go through the loot table again, and the carried pickaxe is written before the placement extend check.
+- Cleaned / 清理（P3-8）：删掉 12 张没有任何模型引用的贴图（以及 2 个无引用的递推底座模型），`gen_assets.py` 新增"无未引用贴图"自检并在每次生成后自动清理。Removed 12 unreferenced textures (plus 2 unreferenced recursive base models); the generator now prunes and verifies them.
+- Fixed / 修复（P3-9）：26.1+ 马铃薯飞行队列的存档 id 改到自有命名空间。The potato flight saved data moved to the mod's own namespace on 26.1+.
+- Testing / 测试：`tools/piston_testbed.py` 新增 7 组回归用例（拐推×黏性方块、递推黏塞粘接结构、蜂蜜短脉冲、收回头清除更新、含水方块、罩面隔断、移除头销毁底座），四节点均可运行。Added regression cases for every fix above.
 
 ### 0.3.1
 

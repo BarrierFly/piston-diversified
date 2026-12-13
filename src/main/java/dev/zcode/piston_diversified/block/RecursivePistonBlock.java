@@ -95,8 +95,11 @@ public class RecursivePistonBlock extends ModPistonBaseBlock {
                 BlockState rodState = ModBlocks.RECURSIVE_PISTON_ROD.defaultBlockState()
                     .setValue(RecursivePistonRodBlock.FACING, direction);
                 // SYNC_RETRACT: replacing the head must not run its affectNeighborsAfterRemoval
-                // (a fitting extended base sits behind the first rod — the piston itself)
-                level.setBlock(headPos, rodState, ModPistonBaseBlock.SYNC_RETRACT);
+                // (a fitting extended base sits behind the first rod — the piston itself).
+                // 1.19.4 has no such flag and would destroy that base from onRemove, so the write
+                // is additionally marked as the piston's own internal head swap (P1-8 guard).
+                ModPistonHeadBlock.runInternalHeadRemoval(() ->
+                    level.setBlock(headPos, rodState, ModPistonBaseBlock.SYNC_RETRACT));
                 level.updateNeighborsAt(headPos, rodState.getBlock());
                 if (level instanceof ServerLevel serverLevel) {
                     serverLevel.scheduleTick(pos, this, 2);
@@ -187,18 +190,22 @@ public class RecursivePistonBlock extends ModPistonBaseBlock {
         // resolver that walks into it fails outright — resolving first made the sticky pull a
         // silent no-op and the arm retracted empty. SYNC_RETRACT (no neighbour updates): the
         // head's removal hook would otherwise destroy the extended base behind the first rod,
-        // and plain 276 would never tell the client, leaving a ghost head there.
-        level.setBlock(headPos, Blocks.AIR.defaultBlockState(), ModPistonBaseBlock.SYNC_RETRACT);
+        // and plain 276 would never tell the client, leaving a ghost head there. 1.19.4 runs the
+        // hook regardless of flags, so the write is marked as internal (P1-8 guard).
+        ModPistonHeadBlock.runInternalHeadRemoval(() ->
+            level.setBlock(headPos, Blocks.AIR.defaultBlockState(), ModPistonBaseBlock.SYNC_RETRACT));
 
         if (this.sticky && level instanceof ServerLevel serverLevel) {
             int budget = PUSH_LIMIT - rods;
-            // resolver rooted one cell in front of the head, pulling backwards
+            // resolver rooted one cell in front of the head, pulling backwards; the base is the
+            // excluded cell (passing headPos+2 the old way left the base inside the pull, which
+            // dragged it along and left the glued structure one cell short — P1-5)
             ModPistonStructureResolver resolver = new ModPistonStructureResolver(
-                level, headPos.relative(direction), direction.getOpposite(), headPos, true
+                level, headPos.relative(direction), direction.getOpposite(), pos, true
             );
             if (resolver.resolve() && resolver.totalWeight() <= budget) {
                 PistonlessPush.execute(
-                    serverLevel, headPos.relative(direction, 2), direction.getOpposite(), true, false, false
+                    serverLevel, headPos.relative(direction), pos, direction.getOpposite(), true, false, false
                 );
             }
         }
@@ -235,7 +242,8 @@ public class RecursivePistonBlock extends ModPistonBaseBlock {
         this.moveBlocksResolved(level, headPos, direction, true, resolver, level.getBlockState(pos));
         BlockState rodState = ModBlocks.RECURSIVE_PISTON_ROD.defaultBlockState()
             .setValue(RecursivePistonRodBlock.FACING, direction);
-        level.setBlock(headPos, rodState, ModPistonBaseBlock.SYNC_RETRACT);
+        ModPistonHeadBlock.runInternalHeadRemoval(() ->
+            level.setBlock(headPos, rodState, ModPistonBaseBlock.SYNC_RETRACT));
         level.updateNeighborsAt(headPos, rodState.getBlock());
     }
 

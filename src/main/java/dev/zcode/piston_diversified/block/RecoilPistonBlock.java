@@ -55,11 +55,9 @@ public class RecoilPistonBlock extends ModPistonBaseBlock {
         }
 
         // Recoil: everything from the cell behind the base backwards is pushed one cell further
-        // back, then the base slides into that cell. The resolver starts its push line at the
-        // cell in front of the position it is given, so pass the base's own cell — passing the
-        // behind cell would shove the SECOND cell back even when the first is empty (and would
-        // overwrite the first cell's block instead of pushing it).
-        if (!PistonlessPush.execute((net.minecraft.server.level.ServerLevel) level, pos, direction.getOpposite(), true, false, false).success()) {
+        // back, then the base slides into that cell. The resolver's start cell is the base's own
+        // cell, so pass it both as the start and as the excluded cell (the base is what moves).
+        if (!PistonlessPush.execute((net.minecraft.server.level.ServerLevel) level, pos, pos, direction.getOpposite(), true, false, false).success()) {
             return true; // cannot recoil: no extension at all
         }
 
@@ -70,7 +68,7 @@ public class RecoilPistonBlock extends ModPistonBaseBlock {
         level.setBlock(pos, headState, 3);
         this.placeRecoilBase(level, pos, direction);
         level.playSound(null, pos, SoundEvents.PISTON_EXTEND, SoundSource.BLOCKS, 0.5F, dev.zcode.piston_diversified.PdHelpers.pdRandom(level).nextFloat() * 0.25F + 0.6F);
-        level.gameEvent(GameEvent.BLOCK_ACTIVATE, pos, GameEvent.Context.of(state));
+        this.extendGameEvent(level, pos, state);
         return true;
     }
 
@@ -83,7 +81,7 @@ public class RecoilPistonBlock extends ModPistonBaseBlock {
     private boolean frontIsBlocked(Level level, BlockPos pos, Direction direction) {
         BlockPos frontPos = pos.relative(direction);
         BlockState frontState = level.getBlockState(frontPos);
-        if (frontState.isAir() || !frontState.getFluidState().isEmpty()) {
+        if (frontState.isAir() || dev.zcode.piston_diversified.PdHelpers.isLiquidCell(frontState)) {
             return false;
         }
         if (this.isOwnExtensionInFlight(level, frontPos, frontState, direction)) {

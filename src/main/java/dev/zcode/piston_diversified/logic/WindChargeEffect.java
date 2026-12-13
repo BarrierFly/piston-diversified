@@ -35,7 +35,12 @@ public final class WindChargeEffect {
     }
 
     //? if <1.20.5 {
-    /** 1.19.4 fallback: mirror the vanilla onExplosionHit set (button/lever/door/trapdoor/gate/bell/candle/TNT). */
+    /**
+     * 1.19.4 fallback: mirror the vanilla {@code onExplosionHit} set — button, lever, door,
+     * trapdoor, fence gate, bell, candle, TNT — plus the beehive/bee nest, whose vanilla override
+     * angers the bees around it (P3-6). TNT is primed like vanilla's {@code TntBlock.wasExploded};
+     * a beehive is released by its own {@code onExplosionHit} semantics below.
+     */
     private static void triggerManually(ServerLevel level, BlockPos center) {
         // r=1: matches the reach of the vanilla TRIGGER explosion at strength 1.2; a radius-2 box
         // tripped switches a whole block further out than any wind charge ever does
@@ -71,11 +76,36 @@ public final class WindChargeEffect {
                 if (state.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT)) {
                     net.minecraft.world.level.block.AbstractCandleBlock.extinguish(null, state, level, pos);
                 }
+            } else if (block instanceof net.minecraft.world.level.block.BeehiveBlock) {
+                angerNearbyBees(level, pos);
             } else if (block instanceof net.minecraft.world.level.block.TntBlock) {
                 // vanilla primes the TNT (a PrimedTnt entity) instead of exploding in place; the
                 // caller removes the block itself — same split as TntBlock#onProjectileHit
                 net.minecraft.world.level.block.TntBlock.explode(level, pos);
                 level.removeBlock(pos, false);
+            }
+        }
+    }
+
+    /**
+     * The 1.19.4 stand-in for {@code BeehiveBlock#angerNearbyBees} (its vanilla copy is private):
+     * every bee within the same 8×6×8 box with no target yet targets a random nearby player.
+     */
+    private static void angerNearbyBees(ServerLevel level, BlockPos pos) {
+        net.minecraft.world.phys.AABB box = new net.minecraft.world.phys.AABB(pos).inflate(8.0, 6.0, 8.0);
+        java.util.List<net.minecraft.world.entity.animal.Bee> bees =
+            level.getEntitiesOfClass(net.minecraft.world.entity.animal.Bee.class, box);
+        if (bees.isEmpty()) {
+            return;
+        }
+        java.util.List<net.minecraft.world.entity.player.Player> players =
+            level.getEntitiesOfClass(net.minecraft.world.entity.player.Player.class, box);
+        if (players.isEmpty()) {
+            return;
+        }
+        for (net.minecraft.world.entity.animal.Bee bee : bees) {
+            if (bee.getTarget() == null) {
+                bee.setTarget(players.get(level.getRandom().nextInt(players.size())));
             }
         }
     }

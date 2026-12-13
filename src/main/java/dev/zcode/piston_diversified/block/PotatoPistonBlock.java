@@ -85,8 +85,7 @@ public class PotatoPistonBlock extends ModPistonBaseBlock {
             level.playSound(null, pos, net.minecraft.sounds.SoundEvents.PISTON_EXTEND,
                 net.minecraft.sounds.SoundSource.BLOCKS, 0.5F,
                 dev.zcode.piston_diversified.PdHelpers.pdRandom(level).nextFloat() * 0.25F + 0.6F);
-            level.gameEvent(net.minecraft.world.level.gameevent.GameEvent.BLOCK_ACTIVATE, pos,
-                net.minecraft.world.level.gameevent.GameEvent.Context.of(state));
+            this.extendGameEvent(level, pos, state);
         }
         this.afterExtendExecuted(serverLevel, pos, direction);
         return true;

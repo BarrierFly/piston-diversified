@@ -1489,8 +1489,9 @@ def gen_shared_assets(textures):
             model = end_rod_base_model(vid)
             write_json(os.path.join(model_dir, vid + "_base.json"), model)
         elif head_kind == "bare_rod":
-            # 递推: thin plate + rod running to the front face (retracted: full-height rod + plate)
-            write_json(os.path.join(model_dir, vid + "_base.json"), recursive_base_model(vid, True))
+            # 递推: thin plate + rod running to the front face (retracted: full-height rod + plate).
+            # No `<vid>_base` model: nothing references it (the blockstate points at `<vid>` /
+            # `<vid>_extended`), and shipping it tripped the orphan-model self-check.
             write_json(os.path.join(model_dir, vid + ".json"), recursive_base_model(vid, False))
             write_json(os.path.join(model_dir, vid + "_extended.json"), recursive_base_model(vid, True))
         elif head_kind == "wall_rod":
@@ -1699,7 +1700,37 @@ def gen_shared_assets(textures):
         write_json(os.path.join(bs_dir, part + ".json"), {"variants": part_variants})
         write_json(os.path.join(model_dir, part + ".json"), rod_model())
 
+    prune_unreferenced_textures(assets)
     return assets
+
+
+def prune_unreferenced_textures(assets):
+    """Drop generated textures no model references.
+
+    Every variant emits a full texture set (side/top/bottom/inner/sticky…) because `emit()` is
+    shared, but plenty of those files end up unused: a non-sticky variant's `_top_sticky`, the
+    hood's `_side` (the models reference vanilla `piston_side` instead), the recursive pistons'
+    `_inner`, the sticky turn-push piston's plain `_top_{bend}` plates. Those stale copies were
+    shipped in every jar (审查报告 P3-8). Pruning here keeps the jar clean without hand-tracking
+    which emitter value is dead, and `verify_texture_refs` then asserts nothing creeps back in.
+    """
+    import glob
+    import re
+
+    tex_dir = os.path.join(assets, "textures", "block")
+    if not os.path.isdir(tex_dir):
+        return
+    # every texture reference in a block model is `NS:block/<name>`; the generated files live in
+    # textures/block, so the comparable key is the bare <name>
+    referenced = set()
+    for path in glob.glob(os.path.join(assets, "models", "block", "*.json")):
+        with open(path, encoding="utf-8") as handle:
+            for match in re.findall(rf"{NS}:block/([a-z0-9_/]+)", handle.read()):
+                referenced.add(match.split("/")[-1])
+    for path in glob.glob(os.path.join(tex_dir, "*.png")):
+        name = os.path.basename(path)[:-4]
+        if name not in referenced:
+            os.remove(path)
 
 
 # ---------------------------------------------------------------- per-version data
@@ -2183,20 +2214,32 @@ def verify_texture_refs(assets):
     and the block renders with the purple-black missing texture in game. That is exactly how the
     turn-push sticky plate (`top_{lb}` emitted vs `top_sticky_{lb}` referenced) went unnoticed, so
     the check is part of the generator rather than something to remember.
+
+    The reverse is checked too: a texture no model references is dead weight in the jar. Renamed
+    emitters used to leave such files behind (the plain sticky plate of a variant whose only plate
+    is a sticky one, hood/bare-rod intermediates replaced by vanilla textures, …).
     """
     import glob
 
     # references are `NS:block/<name>`, so strip both segments and look under textures/
     tex_dir = os.path.join(assets, "textures")
     missing = set()
+    referenced = set()
     for path in glob.glob(os.path.join(assets, "models", "block", "*.json")):
         with open(path, encoding="utf-8") as handle:
             model = json.load(handle)
         for value in (model.get("textures") or {}).values():
             if isinstance(value, str) and value.startswith(f"{NS}:"):
+                referenced.add(value.split(":", 1)[1])
                 if not os.path.exists(os.path.join(tex_dir, value.split(":", 1)[1] + ".png")):
                     missing.add((os.path.basename(path), value))
-    return missing
+    orphan_textures = set()
+    if os.path.isdir(tex_dir):
+        for path in glob.glob(os.path.join(tex_dir, "*.png")):
+            name = os.path.basename(path)[:-4]
+            if name not in {ref.split("/")[-1] for ref in referenced}:
+                orphan_textures.add(name)
+    return missing, orphan_textures
 
 
 def main():
@@ -2207,11 +2250,16 @@ def main():
     gen_version_trees()
     print(f"Generated {len(textures)} textures + assets + version trees from {jar}")
     failed = False
-    missing = verify_texture_refs(assets)
+    missing, orphan_textures = verify_texture_refs(assets)
     if missing:
         print(f"ERROR: {len(missing)} model(s) reference a texture that was never generated:")
         for name, ref in sorted(missing)[:20]:
             print(f"    {name} -> {ref}")
+        failed = True
+    if orphan_textures:
+        print(f"ERROR: {len(orphan_textures)} texture(s) are referenced by no model:")
+        for name in sorted(orphan_textures)[:20]:
+            print(f"    {name}")
         failed = True
     bent = verify_bent_geometry()
     if bent:

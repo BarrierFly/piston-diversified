@@ -190,7 +190,17 @@ public final class PotatoStructureResolver {
         }
 
         boolean stickyGlued = this.isStickyFace(state, side) || this.isStickyFace(neighborState, side.getOpposite());
+        boolean hoodCut = this.hoodBarrier(state, side) || this.hoodBarrier(neighborState, side.getOpposite());
         boolean mixedSlimeHoney = this.slimeHoneyClash(state, side, neighborState);
+
+        if (hoodCut && stickyGlued) {
+            // 罩面隔断 (P2-5): a plain hood face never takes a sticky connection, in either
+            // direction — and rule 2's shape-touch test must not re-create it either, or a slime
+            // block merely touching the hood still carries the piston along. The README's rule is
+            // "the hood faces never stick": slime/honey against the hood is neither dragged in nor
+            // glued out. A plain block touching the hood still joins through rule 2 below.
+            return false;
+        }
 
         if (stickyGlued && !mixedSlimeHoney) {
             // rule 3: sticky faces glue anything, replaceable blocks and fluids included
@@ -284,6 +294,24 @@ public final class PotatoStructureResolver {
             return state.getValue(DirectionalBlock.FACING) == face;
         }
         return state.is(Blocks.STICKY_PISTON) && state.getValue(DirectionalBlock.FACING) == face;
+    }
+
+    /**
+     * 带罩活塞's 罩面隔断 applied to rules 2/3 (规划 v3 §七.2 provisional ruling: rule 3 — 黏性恒连
+     * — is always cut by a hood face).
+     *
+     * <p>A plain hood face is a barrier in both directions: a slime structure must not drag the
+     * hooded piston along through rule 3, and the hooded piston must not glue onto the structure
+     * either. The one exception is the 带罩黏塞's own five sticky faces — the barrier never applies
+     * to the hood's own stickiness, only to other people's (the plan's "隔断只对非自家的黏性面
+     * 生效"), so its five-face rule 3 keeps working. Two hoods still never stick (rule 2 covers
+     * their normal contact instead).</p>
+     */
+    private boolean hoodBarrier(BlockState state, Direction face) {
+        if (!HoodStickiness.isHood(state)) {
+            return false;
+        }
+        return !HoodStickiness.isStickyHood(state);
     }
 
     /** True when the two touching faces are sticky of different kinds (slime×honey never binds). */

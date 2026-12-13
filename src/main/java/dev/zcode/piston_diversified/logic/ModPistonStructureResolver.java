@@ -88,8 +88,14 @@ public class ModPistonStructureResolver implements PdResolver {
      * Explicit-start variant: the resolve begins at {@code startPos} pushing along
      * {@code pushDirection}; {@code excludePos} plays the role of the piston (blocks there are
      * never pulled into the structure).
+     *
+     * <p>{@code excludePos} must be the cell the caller's move really pivots on — the piston base
+     * for every variant. Passing anything else (the old code passed a derived cell for 拐推 and 递推
+     * 黏塞) leaves the real base in the structure, so a sideways push or a bent pull drags the
+     * base away and the move then writes a fresh base back: a duplicated piston.</p>
      */
-    public ModPistonStructureResolver(Level level, BlockPos startPos, Direction pushDirection, BlockPos excludePos, boolean allowStickiness) {
+    public ModPistonStructureResolver(Level level, BlockPos startPos, Direction pushDirection, BlockPos excludePos,
+                                      boolean allowStickiness, boolean destroyFragile, boolean destroyTnt) {
         this.level = level;
         this.pistonPos = excludePos;
         this.pistonDirection = pushDirection;
@@ -97,10 +103,14 @@ public class ModPistonStructureResolver implements PdResolver {
         this.startPos = startPos;
         this.pushDirection = pushDirection;
         this.allowStickiness = allowStickiness;
-        this.destroyFragile = false;
-        this.destroyTnt = false;
+        this.destroyFragile = destroyFragile;
+        this.destroyTnt = destroyTnt;
         this.convertTier = 0;
         this.fiveFaceHood = false;
+    }
+
+    public ModPistonStructureResolver(Level level, BlockPos startPos, Direction pushDirection, BlockPos excludePos, boolean allowStickiness) {
+        this(level, startPos, pushDirection, excludePos, allowStickiness, false, false);
     }
 
     public boolean resolve() {

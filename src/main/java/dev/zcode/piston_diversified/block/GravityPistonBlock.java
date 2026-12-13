@@ -112,8 +112,10 @@ public class GravityPistonBlock extends ModPistonBaseBlock {
         if (this.moveBlocksResolved(level, headPos, Direction.DOWN, true, resolver, level.getBlockState(pos))) {
             BlockState rodState = ModBlocks.RECURSIVE_PISTON_ROD.defaultBlockState()
                 .setValue(RecursivePistonRodBlock.FACING, Direction.DOWN);
-            // SYNC_RETRACT: replacing the head must not run its removal hooks against the base
-            level.setBlock(headPos, rodState, ModPistonBaseBlock.SYNC_RETRACT);
+            // SYNC_RETRACT: replacing the head must not run its removal hooks against the base.
+            // 1.19.4 runs onRemove regardless of flags, so the write is marked as internal too.
+            ModPistonHeadBlock.runInternalHeadRemoval(() ->
+                level.setBlock(headPos, rodState, ModPistonBaseBlock.SYNC_RETRACT));
             level.updateNeighborsAt(headPos, rodState.getBlock());
             this.scheduleNext(level, pos, 2);
         }
@@ -145,12 +147,16 @@ public class GravityPistonBlock extends ModPistonBaseBlock {
         }
     }
 
-    /** Air (and replaceables) pass; destroy-on-push blocks are cleared; real blocks stop the chain. */
+    /**
+     * Air, real fluid cells and replaceables pass; destroy-on-push blocks are cleared; every real
+     * block — a waterlogged solid included — stops the chain. Testing {@code getFluidState()}
+     * alone let a waterlogged slab read as open air and the chain pushed it down (P2-4).
+     */
     private boolean canPassThrough(BlockState state, Level level, BlockPos pos) {
         if (state.isAir()) {
             return true;
         }
-        if (!state.getFluidState().isEmpty() || state.canBeReplaced()) {
+        if (dev.zcode.piston_diversified.PdHelpers.isLiquidCell(state) || state.canBeReplaced()) {
             return true;
         }
         if (state.getPistonPushReaction() == PushReaction.DESTROY) {
@@ -194,7 +200,9 @@ public class GravityPistonBlock extends ModPistonBaseBlock {
             return;
         }
 
-        level.setBlock(headPos, Blocks.AIR.defaultBlockState(), ModPistonBaseBlock.SYNC_RETRACT);
+        // internal head removal: 1.19.4 would otherwise destroy the base behind the rod (P1-8 guard)
+        ModPistonHeadBlock.runInternalHeadRemoval(() ->
+            level.setBlock(headPos, Blocks.AIR.defaultBlockState(), ModPistonBaseBlock.SYNC_RETRACT));
         BlockState movingState = Blocks.MOVING_PISTON
             .defaultBlockState()
             .setValue(MovingPistonBlock.FACING, direction)

@@ -127,7 +127,7 @@ public class TurnPushPistonBlock extends ModPistonBaseBlock {
             // away sideways and seeing it snap into place. Re-resolving the bend push here is
             // enough: the server's updates arrive right after and overwrite whatever we guessed.
             boolean replayed = PistonlessPush.execute(
-                level, pos.relative(direction).relative(bend.getOpposite()), bend, true, false, false
+                level, pos.relative(direction), pos, bend, true, false, false
             ).success();
             if (!replayed) {
                 // the client resolved something the server would not have pushed — emptying the
@@ -136,9 +136,11 @@ public class TurnPushPistonBlock extends ModPistonBaseBlock {
             }
             return false; // the front cell is clear — the vanilla move slides the (bent) head out
         }
-        // root the sideways resolver so its start cell is the piston's front cell
+        // root the sideways resolver so its start cell is the piston's front cell and the base —
+        // not a derived cell — is the one excluded; otherwise the sideways push carries the base
+        // itself along and the move writes a duplicate one back (P0-3)
         boolean pushed = PistonlessPush.execute(
-            (ServerLevel) level, pos.relative(direction).relative(bend.getOpposite()), bend, true, false, false
+            (ServerLevel) level, pos.relative(direction), pos, bend, true, false, false
         ).success();
         if (!pushed) {
             return true; // blocked sideways: nothing happens at all
@@ -176,8 +178,11 @@ public class TurnPushPistonBlock extends ModPistonBaseBlock {
         // at head+bend and must travel back to the head cell (head+bend-bend). Using the opposite
         // of `direction` here would drag it a cell sideways onto the base instead — 规划 §三.14
         // "拐推黏塞向拐弯方向非共线拉回" reads as "pull it back along the bend".
+        // The excluded cell is the base, exactly like every other move: excluding the derived start
+        // cell left the base in the structure, so the pull carried the piston away and a fresh one
+        // was written back in its place (P0-3).
         return new ModPistonStructureResolver(
-            level, pos.relative(direction).relative(bend), bend.getOpposite(), pos, true
+            level, pos.relative(direction).relative(bend), bend.getOpposite(), pos, true, false, false
         );
     }
 

@@ -56,7 +56,9 @@ public class PickaxePistonBlock extends ModPistonBaseBlock implements EntityBloc
 
     @Override
     public void setPlacedBy(Level level, BlockPos pos, BlockState state, net.minecraft.world.entity.LivingEntity placer, ItemStack stack) {
-        super.setPlacedBy(level, pos, state, placer, stack);
+        // Write the carried pickaxe BEFORE the first extend check: the super call runs
+        // checkIfExtend, which mines the front block with the stack it finds on the block entity.
+        // Doing it the other way round always mined once with the default netherite pickaxe (P3-7).
         if (!level.isClientSide() && level.getBlockEntity(pos) instanceof PickaxePistonBlockEntity be) {
             ItemStack pickaxe = PickaxeData.get(stack, level.registryAccess());
             if (pickaxe.isEmpty()) {
@@ -65,33 +67,43 @@ public class PickaxePistonBlock extends ModPistonBaseBlock implements EntityBloc
             be.setPickaxe(pickaxe);
             PickaxeTool tool = PickaxeTool.of(pickaxe);
             if (tool != null && state.getValue(TOOL) != tool) {
-                level.setBlock(pos, state.setValue(TOOL, tool), 2);
+                state = state.setValue(TOOL, tool);
+                level.setBlock(pos, state, 2);
             }
         }
+        super.setPlacedBy(level, pos, state, placer, stack);
     }
 
-    /** The dropped item re-carries the pickaxe data (方块 → 物品无损). */
+    /**
+     * The dropped item re-carries the pickaxe data (方块 → 物品无损). Vanilla's loot path still
+     * runs first, so the loot table keeps its {@code survives_explosion} condition — being blown up
+     * now behaves like every other piston instead of always dropping (P3-7).
+     */
     //? if <1.20.5 {
     @Override
     public List<ItemStack> getDrops(BlockState state, LootContext.Builder params) {
+        List<ItemStack> drops = super.getDrops(state, params);
         BlockEntity be = params.getParameter(LootContextParams.BLOCK_ENTITY);
     //?} else {
     @Override
     protected List<ItemStack> getDrops(BlockState state, LootParams.Builder params) {
+        List<ItemStack> drops = super.getDrops(state, params);
         BlockEntity be = params.getOptionalParameter(LootContextParams.BLOCK_ENTITY);
     //?}
-        ItemStack out = new ItemStack(this);
+        if (drops.isEmpty()) {
+            return drops; // the loot table rolled nothing (e.g. the explosion destroyed it)
+        }
         if (be instanceof PickaxePistonBlockEntity pickaxeBe) {
             // 1.19.4's loot builder hands out a ServerLevel already; newer ones a plain Level
             //? if <1.20.5 {
-            PickaxeData.set(out, pickaxeBe.getPickaxe(), ((net.minecraft.server.level.ServerLevel) params.getLevel()).registryAccess());
+            PickaxeData.set(drops.get(0), pickaxeBe.getPickaxe(), ((net.minecraft.server.level.ServerLevel) params.getLevel()).registryAccess());
             //?} else {
             if (params.getLevel() instanceof net.minecraft.server.level.ServerLevel serverLevel) {
-                PickaxeData.set(out, pickaxeBe.getPickaxe(), serverLevel.registryAccess());
+                PickaxeData.set(drops.get(0), pickaxeBe.getPickaxe(), serverLevel.registryAccess());
             }
             //?}
         }
-        return List.of(out);
+        return drops;
     }
 
     @Override
@@ -121,7 +133,7 @@ public class PickaxePistonBlock extends ModPistonBaseBlock implements EntityBloc
     protected boolean handleExtend(Level level, BlockPos pos, Direction direction, BlockState state) {
         BlockPos frontPos = pos.relative(direction);
         BlockState frontState = level.getBlockState(frontPos);
-        if (frontState.isAir() || !frontState.getFluidState().isEmpty()) {
+        if (frontState.isAir() || dev.zcode.piston_diversified.PdHelpers.isLiquidCell(frontState)) {
             return false; // vanilla empty push; liquids are displaced like a piston does
         }
         if (level.isClientSide()) {
