@@ -1096,6 +1096,211 @@ def head_removal_destroys_base(rcon):
     return results
 
 
+# --------------------------------------------------------------------------- instant pistons
+
+INSTANT_PISTON = "piston_diversified:instant_piston"
+INSTANT_STICKY = "piston_diversified:instant_sticky_piston"
+INSTANT_HEAD = "piston_diversified:instant_piston_head"
+INSTANT_STICKY_HEAD = "piston_diversified:instant_sticky_piston_head"
+
+
+def _lane_has_block(rcon, block_id):
+    """Whether any cell of the test lane (x=0..5) holds the given block id."""
+    return any(rcon.has_block((x, 100, 0), block_id) for x in range(6))
+
+
+def _lane_has_moving_piston(rcon):
+    """Instant pistons write final states directly; moving_piston residue in the lane is a bug."""
+    return _lane_has_block(rcon, "minecraft:moving_piston")
+
+
+def _rcmd_bounded(rcon, command, timeout=5.0):
+    """Run one RCON command under a short socket timeout so a runaway cascade cannot hang the bed."""
+    old = rcon.sock.gettimeout()
+    rcon.sock.settimeout(timeout)
+    try:
+        return True, rcon.cmd(command)
+    except (socket.timeout, OSError) as exc:
+        return False, str(exc)
+    finally:
+        rcon.sock.settimeout(old)
+
+
+@register_v2("instant piston: pushes and retracts synchronously")
+def instant_piston_pushes_and_retracts(rcon):
+    clear_rig(rcon)
+    rcon.cmd("setblock %s %s[facing=east,extended=false]" % (_pos(BASE), INSTANT_PISTON))
+    rcon.cmd("setblock %s minecraft:dirt" % _pos(FRONT))
+    rcon.cmd("setblock %s minecraft:redstone_block" % _pos(POWER))
+    results = [
+        ("powered: base extended=true", rcon.has_block(BASE, INSTANT_PISTON + "[extended=true]")),
+        ("powered: head in front", rcon.has_block(FRONT, INSTANT_HEAD)),
+        ("powered: dirt pushed one cell", rcon.has_block((2, 100, 0), "minecraft:dirt")),
+        ("powered: no moving_piston residue", not _lane_has_moving_piston(rcon)),
+    ]
+    rcon.cmd("setblock %s air" % _pos(POWER))
+    results += [
+        ("unpowered: base extended=false", rcon.has_block(BASE, INSTANT_PISTON + "[extended=false]")),
+        ("unpowered: front is air", rcon.has_block(FRONT, "minecraft:air")),
+        ("unpowered: non-sticky leaves dirt at x=2", rcon.has_block((2, 100, 0), "minecraft:dirt")),
+        ("unpowered: no moving_piston residue", not _lane_has_moving_piston(rcon)),
+    ]
+    # Re-powering starts a fresh cascade: the superko guard must not leak its ban across cascades.
+    rcon.cmd("setblock %s minecraft:redstone_block" % _pos(POWER))
+    results += [
+        ("second power: extends again", rcon.has_block(BASE, INSTANT_PISTON + "[extended=true]")
+         and rcon.has_block(FRONT, INSTANT_HEAD)),
+        ("second power: no moving_piston residue", not _lane_has_moving_piston(rcon)),
+    ]
+    rcon.cmd("setblock %s air" % _pos(POWER))
+    results += [
+        ("second unpower: retracts cleanly", rcon.has_block(BASE, INSTANT_PISTON + "[extended=false]")
+         and rcon.has_block(FRONT, "minecraft:air")),
+        ("second unpower: no moving_piston residue", not _lane_has_moving_piston(rcon)),
+    ]
+    clear_rig(rcon)
+    return results
+
+
+@register_v2("instant sticky: pushes two blocks and pulls one back")
+def instant_sticky_pushes_two_pulls_one(rcon):
+    clear_rig(rcon)
+    rcon.cmd("setblock %s %s[facing=east,extended=false]" % (_pos(BASE), INSTANT_STICKY))
+    rcon.cmd("setblock %s minecraft:dirt" % _pos(FRONT))
+    rcon.cmd("setblock %s minecraft:dirt" % _pos((2, 100, 0)))
+    rcon.cmd("setblock %s minecraft:redstone_block" % _pos(POWER))
+    results = [
+        ("powered: base extended=true", rcon.has_block(BASE, INSTANT_STICKY + "[extended=true]")),
+        ("powered: head in front", rcon.has_block(FRONT, INSTANT_STICKY_HEAD)),
+        ("powered: two dirt blocks pushed to x=2 and x=3",
+         rcon.has_block((2, 100, 0), "minecraft:dirt")
+         and rcon.has_block((3, 100, 0), "minecraft:dirt")),
+        ("powered: no moving_piston residue", not _lane_has_moving_piston(rcon)),
+    ]
+    rcon.cmd("setblock %s air" % _pos(POWER))
+    results += [
+        ("unpowered: base extended=false", rcon.has_block(BASE, INSTANT_STICKY + "[extended=false]")),
+        ("unpowered: sticky pulled one dirt back to front", rcon.has_block(FRONT, "minecraft:dirt")),
+        ("unpowered: trailing dirt stays at x=3, x=2 is air",
+         rcon.has_block((2, 100, 0), "minecraft:air")
+         and rcon.has_block((3, 100, 0), "minecraft:dirt")),
+        ("unpowered: head gone", not _lane_has_block(rcon, INSTANT_STICKY_HEAD)),
+        ("unpowered: no moving_piston residue", not _lane_has_moving_piston(rcon)),
+    ]
+    clear_rig(rcon)
+    return results
+
+
+@register_v2("instant piston: rejects chests and obsidian, sticky pull refusal")
+def instant_piston_rejections(rcon):
+    results = []
+    clear_rig(rcon)
+    rcon.cmd("setblock %s %s[facing=east,extended=false]" % (_pos(BASE), INSTANT_PISTON))
+    rcon.cmd("setblock %s minecraft:chest" % _pos(FRONT))
+    rcon.cmd("setblock %s minecraft:redstone_block" % _pos(POWER))
+    results += [
+        ("chest front: base stays extended=false",
+         rcon.has_block(BASE, INSTANT_PISTON + "[extended=false]")),
+        ("chest front: chest stays in front", rcon.has_block(FRONT, "minecraft:chest")),
+        ("chest front: no head", not _lane_has_block(rcon, INSTANT_HEAD)),
+    ]
+    clear_rig(rcon)
+    time.sleep(0.4)
+
+    rcon.cmd("setblock %s %s[facing=east,extended=false]" % (_pos(BASE), INSTANT_PISTON))
+    rcon.cmd("setblock %s minecraft:obsidian" % _pos(FRONT))
+    rcon.cmd("setblock %s minecraft:redstone_block" % _pos(POWER))
+    results += [
+        ("obsidian front: base stays extended=false",
+         rcon.has_block(BASE, INSTANT_PISTON + "[extended=false]")),
+        ("obsidian front: obsidian stays in front", rcon.has_block(FRONT, "minecraft:obsidian")),
+        ("obsidian front: no head", not _lane_has_block(rcon, INSTANT_HEAD)),
+    ]
+    clear_rig(rcon)
+    time.sleep(0.4)
+
+    rcon.cmd("setblock %s %s[facing=east,extended=false]" % (_pos(BASE), INSTANT_STICKY))
+    rcon.cmd("setblock %s minecraft:dirt" % _pos(FRONT))
+    rcon.cmd("setblock %s minecraft:redstone_block" % _pos(POWER))
+    results += [
+        ("sticky pull refusal: extended with dirt pushed to x=2",
+         rcon.has_block(BASE, INSTANT_STICKY + "[extended=true]")
+         and rcon.has_block((2, 100, 0), "minecraft:dirt")),
+    ]
+    # Obsidian cannot be pulled, but the base must still retract and leave it at x=2.
+    rcon.cmd("setblock %s minecraft:obsidian" % _pos((2, 100, 0)))
+    rcon.cmd("setblock %s air" % _pos(POWER))
+    results += [
+        ("sticky pull refusal: base retracted",
+         rcon.has_block(BASE, INSTANT_STICKY + "[extended=false]")),
+        ("sticky pull refusal: obsidian stays at x=2",
+         rcon.has_block((2, 100, 0), "minecraft:obsidian")),
+        ("sticky pull refusal: front is air", rcon.has_block(FRONT, "minecraft:air")),
+        ("sticky pull refusal: head gone", not _lane_has_block(rcon, INSTANT_STICKY_HEAD)),
+        ("sticky pull refusal: no moving_piston residue", not _lane_has_moving_piston(rcon)),
+    ]
+    clear_rig(rcon)
+    return results
+
+
+@register_v2("instant sticky: slime + QC redstone self-oscillation terminates (superko)")
+def instant_sticky_self_oscillation(rcon):
+    results = []
+    clear_rig(rcon)
+    rcon.cmd("setblock %s %s[facing=east,extended=false]" % (_pos(BASE), INSTANT_STICKY))
+    # The slime block in front carries a redstone block sitting on top of it. That redstone block
+    # powers the base through quasi-connectivity (it is beside the QC cell above the base).
+    # Extending moves slime+redstone one cell east (cutting QC power), so the sticky retract pulls
+    # them straight back (restoring QC power) and the piston wants to extend again — a true
+    # synchronous self-oscillation the superko guard must cut short without hanging the server.
+    rcon.cmd("setblock %s minecraft:slime_block" % _pos(FRONT))
+    rcon.cmd("setblock %s minecraft:redstone_block" % _pos((1, 101, 0)))
+    # Placing a block on the base's side triggers the neighbour update that starts the cascade
+    # (the QC source itself is diagonal to the base and does not notify it).
+    triggered, _ = _rcmd_bounded(rcon, "setblock %s minecraft:stone" % _pos((0, 100, 1)))
+    results.append(("trigger command returned within timeout", triggered))
+    alive, answer = _rcmd_bounded(rcon, "time query gametime")
+    results += [
+        ("server still answers after the cascade", alive and bool(answer.strip())),
+        ("no moving_piston residue in the lane", not _lane_has_moving_piston(rcon)),
+        ("exactly one slime block in front or at x=2",
+         int(rcon.has_block(FRONT, "minecraft:slime_block"))
+         + int(rcon.has_block((2, 100, 0), "minecraft:slime_block")) == 1),
+        ("exactly one redstone block above front or above x=2",
+         int(rcon.has_block((1, 101, 0), "minecraft:redstone_block"))
+         + int(rcon.has_block((2, 101, 0), "minecraft:redstone_block")) == 1),
+        ("base is still an instant sticky piston", rcon.has_block(BASE, INSTANT_STICKY)),
+    ]
+    clear_rig(rcon)
+    return results
+
+
+@register_v2("instant sticky: vertical slime + QC redstone self-oscillation terminates (superko)")
+def instant_sticky_two_block_self_oscillation(rcon):
+    clear_rig(rcon)
+    rcon.cmd("setblock %s %s[facing=up,extended=false]" % (_pos(BASE), INSTANT_STICKY))
+    # Same oscillation on the vertical axis: slime sits in front (above), the redstone block is
+    # beside the QC cell above the base, and the sticky pull brings both back after each push.
+    rcon.cmd("setblock %s minecraft:slime_block" % _pos((0, 101, 0)))
+    rcon.cmd("setblock %s minecraft:redstone_block" % _pos((1, 101, 0)))
+    triggered, _ = _rcmd_bounded(rcon, "setblock %s minecraft:stone" % _pos((1, 100, 0)))
+    alive, answer = _rcmd_bounded(rcon, "time query gametime")
+    results = [
+        ("trigger command returned within timeout", triggered),
+        ("server still answers after the cascade", alive and bool(answer.strip())),
+        ("no moving_piston residue in the lane", not _lane_has_moving_piston(rcon)),
+        ("exactly one slime block above base or two above",
+         int(rcon.has_block((0, 101, 0), "minecraft:slime_block"))
+         + int(rcon.has_block((0, 102, 0), "minecraft:slime_block")) == 1),
+        ("exactly one redstone block at y=101 or y=102",
+         int(rcon.has_block((1, 101, 0), "minecraft:redstone_block"))
+         + int(rcon.has_block((1, 102, 0), "minecraft:redstone_block")) == 1),
+        ("base is still an instant sticky piston", rcon.has_block(BASE, INSTANT_STICKY)),
+    ]
+    clear_rig(rcon)
+    return results
+
+
 # --------------------------------------------------------------------------- RCON
 
 

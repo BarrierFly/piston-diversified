@@ -572,8 +572,8 @@ public abstract class ModPistonBaseBlock extends PistonBaseBlock {
      * Vanilla's sticky-pull decision (the {@code !bl2} branch of the vanilla retract), given that
      * the pull source is not a still-extending moving piston.
      */
-    private boolean stickyPullDecision(Level level, BlockPos secondPos, Direction direction, int id,
-                                       Boolean pullOverride, BlockState secondState) {
+    protected boolean stickyPullDecision(Level level, BlockPos secondPos, Direction direction, int id,
+                                         Boolean pullOverride, BlockState secondState) {
         if (id != 1) {
             // 瞬推 (type 2): vanilla drops the head instead of pulling
             return this.pullOnInstantRetract();

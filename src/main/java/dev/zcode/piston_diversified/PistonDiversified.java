@@ -19,6 +19,7 @@ import org.slf4j.LoggerFactory;
  * <p>v2: potato, pickaxe, recursive (x2), turn push (x2), wall merge (x2), 0-tick (x2), gravity,
  * strong (x3 tiers).</p>
  * <p>v3: hooded (x2), deferred (x2), opposing.</p>
+ * <p>v4: instant, instant sticky.</p>
  */
 public class PistonDiversified implements ModInitializer {
     public static final String MOD_ID = "piston_diversified";

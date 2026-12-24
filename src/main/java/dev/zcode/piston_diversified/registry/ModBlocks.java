@@ -11,6 +11,7 @@ import dev.zcode.piston_diversified.block.GravityPistonHeadBlock;
 import dev.zcode.piston_diversified.block.HoneyPistonBlock;
 import dev.zcode.piston_diversified.block.HoodedPistonBlock;
 import dev.zcode.piston_diversified.block.HoodedPistonHeadBlock;
+import dev.zcode.piston_diversified.block.InstantPistonBlock;
 import dev.zcode.piston_diversified.block.LongPushPistonBlock;
 import dev.zcode.piston_diversified.block.OpposingPistonBlock;
 import dev.zcode.piston_diversified.block.LoopPistonBlock;
@@ -103,6 +104,10 @@ public final class ModBlocks {
     public static final Block DEFERRED_PISTON = registerBase("deferred_piston", p -> new DeferredPistonBlock(false, p), baseProperties());
     public static final Block DEFERRED_STICKY_PISTON = registerBase("deferred_sticky_piston", p -> new DeferredPistonBlock(true, p), baseProperties());
     public static final Block OPPOSING_PISTON = registerBase("opposing_piston", p -> new OpposingPistonBlock(p), baseProperties());
+
+    // ---- v4 bases ----
+    public static final Block INSTANT_PISTON = registerBase("instant_piston", p -> new InstantPistonBlock(false, p), baseProperties());
+    public static final Block INSTANT_STICKY_PISTON = registerBase("instant_sticky_piston", p -> new InstantPistonBlock(true, p), baseProperties());
     // structural parts (递推杆 / 墙并杆) — registered without an item
     public static final Block RECURSIVE_PISTON_ROD = registerPart("recursive_piston_rod", p -> new RecursivePistonRodBlock(p));
 
@@ -148,6 +153,10 @@ public final class ModBlocks {
     public static final Block DEFERRED_STICKY_PISTON_HEAD = registerHead("deferred_sticky_piston_head", p -> new ModPistonHeadBlock(p), headProperties());
     public static final Block OPPOSING_PISTON_HEAD = registerHead("opposing_piston_head", p -> new ModPistonHeadBlock(p), headProperties());
 
+    // ---- v4 heads ----
+    public static final Block INSTANT_PISTON_HEAD = registerHead("instant_piston_head", p -> new ModPistonHeadBlock(p), headProperties());
+    public static final Block INSTANT_STICKY_PISTON_HEAD = registerHead("instant_sticky_piston_head", p -> new ModPistonHeadBlock(p), headProperties());
+
     private static final Block[] BASES = {
         HONEY_PISTON, PROJECTILE_PISTON, CHAIN_PISTON, CHAIN_STICKY_PISTON, LOOP_PISTON,
         WIND_CHARGE_PISTON, SILENT_PISTON, RECOIL_PISTON, END_ROD_PISTON, SKULL_PISTON,
@@ -157,7 +166,8 @@ public final class ModBlocks {
         TURN_PUSH_PISTON, TURN_PUSH_STICKY_PISTON, WALL_MERGE_PISTON, WALL_MERGE_STICKY_PISTON,
         ST_PISTON, ST_STICKY_PISTON, GRAVITY_PISTON,
         STRONG_PISTON_1, STRONG_PISTON_2, STRONG_PISTON_3,
-        HOODED_PISTON, HOODED_STICKY_PISTON, DEFERRED_PISTON, DEFERRED_STICKY_PISTON, OPPOSING_PISTON
+        HOODED_PISTON, HOODED_STICKY_PISTON, DEFERRED_PISTON, DEFERRED_STICKY_PISTON, OPPOSING_PISTON,
+        INSTANT_PISTON, INSTANT_STICKY_PISTON
     };
 
     private ModBlocks() {

@@ -1,8 +1,8 @@
 # Piston Diversified / 活塞多样化
 
-A Fabric mod that adds piston variants. **Mod v3** ship 5 more pistons (hooded ×2, deferred ×2, opposing) on top of the 33 of v1/v2. Current release: **0.3.2** (1.19.4 / 1.21.10 / 1.21.11 / 26.2).
+A Fabric mod that adds piston variants. **Mod v4** ships 2 more pistons (instant, instant sticky) on top of the 38 of v1/v2/v3. Current release: **0.4.0** (1.19.4 / 1.21.10 / 1.21.11 / 26.2).
 
-一个添加活塞变种的 Fabric 模组。**mod v3** 在 v1/v2 的 33 种之上再实装 5 种（带罩×2、全更新置后×2、对推）。当前版本：**0.3.2**（1.19.4 / 1.21.10 / 1.21.11 / 26.2）。
+一个添加活塞变种的 Fabric 模组。**mod v4** 在 v1/v2/v3 的 38 种之上再实装 2 种（瞬时活塞、瞬时黏塞）。当前版本：**0.4.0**（1.19.4 / 1.21.10 / 1.21.11 / 26.2）。
 
 ## Piston list / 活塞列表 (v1)
 
@@ -47,6 +47,13 @@ A Fabric mod that adds piston variants. **Mod v3** ship 5 more pistons (hooded �
 | Deferred Sticky Piston | 全更新置后黏塞 | The sticky version; the sticky-pull path defers its updates the same way. 黏性版，黏拉路径的更新同样入批延后。 |
 | Opposing Piston | 对推活塞 | Immovable, and inert unless a reverse-facing opposing piston sits within 41 cells in front; a pair hands its extend/retract over to each other. 自身不可推动；前方 41 格内有反向对推活塞才响应信号，成对互推/互收。 |
 
+## Piston list / 活塞列表 (v4)
+
+| Piston | 活塞 | Notes / 说明 |
+| --- | --- | --- |
+| Instant Piston | 瞬时活塞 | When it would schedule an extend/retract block event it runs the event synchronously instead; every moved block, the head and the base state are written straight to their final states (no `moving_piston` ever exists, no animation, the whole move finishes inside the instant update cascade). Before each push/pull event a Superko-like global-sameness guard compares the current configuration of all cascade-touched blocks with earlier moments of the same cascade; a repeat fails the whole event and bars that piston from the same event kind (extend vs. retract) for the rest of the cascade. Only instant-piston events are rejected; changes by other blocks are merely recorded (install and enable the Superko mod if you want those judged too). 原应添加方块事件时直接同步执行对应事件；移塞方块创建即到位——所有被推/拉方块、活塞头与底座状态一次直接写入最终状态，全程不生成 `moving_piston`、无动画，整个过程在瞬时更新级联内完成。每次推/拉事件前做类 Superko 的禁全同判定：若级联内已触及方块的整体局面与此前任一时刻完全相同，则本次事件整体失败并在本上级联内禁止该活塞再次执行同类事件（推出/收回分列）。只拦截瞬时活塞的事件，其他方块的改动仅记录不拦截（需要一并判定请另行安装并启用 Superko）。 |
+| Instant Sticky Piston | 瞬时黏塞 | Same as the Instant Piston, plus the sticky pull on retract (one front block, vanilla sticky rules). 同瞬时活塞，收回时按原版黏塞规则拉回前方一格方块。 |
+
 ## Crafting / 合成
 
 All recipes are shapeless unless a 3-row grid is shown; in grids `T`/`P` = any planks, `#` = cobblestone, `R` = redstone. Recipes live in `data/piston_diversified/recipes` (`recipe` in 1.21+).
@@ -83,6 +90,8 @@ All recipes are shapeless unless a 3-row grid is shown; in grids `T`/`P` = any p
 | Deferred Piston | 全更新置后活塞 | Vanilla piston grid with the bottom redstone replaced by Nether Quartz (`Q`) / 原版活塞配方下排红石换下界石英 `Q` |
 | Deferred Sticky Piston | 全更新置后黏塞 | Deferred Piston + Slime Ball / 全更新置后活塞 + 黏液球 |
 | Opposing Piston | 对推活塞 | Piston + Tripwire Hook / 活塞 + 绊线钩 |
+| Instant Piston | 瞬时活塞 | Piston + Lightning Rod / 活塞 + 闪电避雷针 |
+| Instant Sticky Piston | 瞬时黏塞 | Instant Piston + Slime Ball / 瞬时活塞 + 黏液球 |
 
 ## Building / 构建
 
@@ -118,6 +127,7 @@ Gamerule / 规则：`potato_push_limit` (default 32, range 1–1024) caps the po
 - The deferred (全更新置后) piston's batching is deliberately global while one of its move stages is open: every neighbour update emitted in that window — including ones from third-party logic another piston or block triggers — is collected and replayed at the stage tail. This matches the planned "defer everything inside the stage" behaviour, but it is a cross-mod assumption worth knowing. 全更新置后活塞的延后批次在阶段内是全局的：阶段期间任何第三方逻辑发出的邻居更新也会入批延后到阶段末回放。
 - Moving-piston `finalTick` (a flying cell settling) is **not** batched even inside such a stage: its flag-3 write and neighbour update go out immediately, exactly where vanilla puts them (0.3.2). 移动活塞的 `finalTick`（飞行格落位）**不**入批：其 flag 3 写入与自身邻居更新按原版时点即发（0.3.2）。
 - The potato piston's hood barrier applies to connection rules 2/3 only for a *plain* hood face; the 带罩黏塞's own five sticky faces keep rule 3 (the plan's "隔断只对非自家的黏性面生效")（0.3.2 落地）. 马铃薯活塞的罩面隔断只作用于**非黏性**罩面；带罩黏塞自身五面黏的规则 3 仍然生效（0.3.2 落地）。
+- The instant pistons' Superko-like guard is scoped to one synchronous instant cascade (from the first instant-piston event attempt until the outermost event and the neighbour-update loop have drained) and compares all blocks touched in that cascade, including changes made by other blocks. It only rejects instant-piston push/pull events and bars the rejected event kind for the rest of the cascade; changes made by other blocks (and other pistons) are recorded but never rejected. To judge those as well, install and enable the separate Superko mod. Very large cascades pass through unjudged once the 65536 touched/moment caps or the verification budget are exceeded (a warning is logged). 瞬时活塞的类禁全同保护只作用于一次同步瞬时级联（从首个瞬时活塞事件尝试开始，到最外层事件与邻居更新队列清空为止），比较级联内所有被触及的方块（含其他方块的改动）；只拒绝瞬时活塞的推/拉事件并在本上级联内封禁该活塞的同类事件，其他方块/活塞的改动只记录不拒绝（需要一并判定请安装并启用 Superko）。触及方块/时刻超过 65536 或比对预算耗尽后本上级联放行不判定并输出警告日志。
 
 ## Testing / 测试
 
@@ -126,13 +136,13 @@ Recent test coverage / 最近覆盖：
 - Waterlogged-block handling in the pickaxe / recoil / gravity pistons now counts a waterlogged solid as a block (P2-4). 镐/后坐/重力活塞把含水方块当普通方块。
 - The potato piston's rule 3 stops at a plain hood face; the 带罩黏塞's own sticky faces still glue (P2-5). 马铃薯规则 3 在非黏性罩面处隔断；带罩黏塞自身五面黏照常。
 
-`tools/piston_testbed.py` boots a headless dev server over RCON and asserts piston behaviour (data-file parse check plus 39 cases, including the 0.3.2 regression set) on all four version nodes.
+`tools/piston_testbed.py` boots a headless dev server over RCON and asserts piston behaviour (data-file parse check plus 44 cases, including the v3/v4 regression sets) on all four version nodes.
 
 ```bash
 python tools/piston_testbed.py --start --version 1.21.11
 ```
 
-`tools/piston_testbed.py` 启动无头开发服并通过 RCON 断言活塞行为（数据文件解析检查 + 39 项用例，含 0.3.2 回归组）。
+`tools/piston_testbed.py` 启动无头开发服并通过 RCON 断言活塞行为（数据文件解析检查 + 44 项用例，含 v3/v4 回归组）。
 
 ## Conversions / 转换
 
@@ -147,6 +157,13 @@ All textures are derived from the vanilla jar by `tools/gen_assets.py` (also gen
 所有贴图由 `tools/gen_assets.py` 从原版 jar 派生生成，同脚本生成模型/配方/战利品表/语言/图标。
 
 ## Changelog / 更新日志
+
+### 0.4.0
+
+- mod v4: instant piston / instant sticky piston. When an instant piston would schedule a block event it executes the corresponding extend/retract event synchronously instead; moved blocks, the head and the base state are written straight to their final state (no `moving_piston`, no animation, the move completes inside the instant update cascade). 瞬时活塞/瞬时黏塞：原应添加方块事件时直接同步执行对应事件；移塞方块创建即到位，直接写入最终状态，全程无移塞方块与动画。
+- Superko-like guard for instant pistons: before a push/pull event, the configuration of every cascade-touched block is compared with earlier moments of the same cascade; an identical configuration fails the event and bars that piston's same event kind for the rest of the cascade. Other blocks' changes are recorded only. 类 Superko 禁全同：事件前比较级联已触及方块的全局局面与此前时刻，完全相同则事件失败并在本上级联内封禁该活塞的同类事件；其他方块改动仅记录。
+- Assets/recipes: plate lightning pattern, Instant Piston = Piston + Lightning Rod, Instant Sticky Piston = Instant Piston + Slime Ball (generated for all four nodes). 资产与配方：盖面闪电图案；瞬时活塞 = 活塞 + 避雷针，瞬时黏塞 = 瞬时活塞 + 黏液球，四节点生成。
+- Testing / 测试：`tools/piston_testbed.py` adds 5 instant-piston cases (sync push/retract, sticky two-block pull, chest/obsidian rejection, single-block and two-block self-oscillation termination). 新增 5 组瞬时活塞测试（同步推收、黏性双块拉回、箱子/黑曜石拒绝、单块/双块自激振荡截断）。
 
 ### 0.3.2
 

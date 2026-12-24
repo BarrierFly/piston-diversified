@@ -236,6 +236,44 @@ def _draw_tripwire_hook(img, color=(150, 146, 140, 255), outline=(70, 68, 64, 25
     d.line([(11, 10), (11, 8)], fill=color, width=1)
 
 
+# 8x12 lightning bolt for the 瞬时活塞 plate (instant cascade = lightning)
+LIGHTNING_ICON = [
+    "...####.",
+    "..####..",
+    ".####...",
+    "####....",
+    "#######.",
+    "...####.",
+    "..####..",
+    ".####...",
+    "####....",
+    "###.....",
+    "##......",
+    "#.......",
+]
+
+
+def _draw_lightning(img, color=(255, 224, 48, 255), outline=(190, 28, 24, 255)):
+    """A yellow lightning bolt with a red outline for the 瞬时活塞 / 瞬时黏塞 plate."""
+    ox = (16 - len(LIGHTNING_ICON[0])) // 2
+    oy = (16 - len(LIGHTNING_ICON)) // 2
+    cells = {
+        (ox + rx, oy + ry)
+        for ry, row in enumerate(LIGHTNING_ICON)
+        for rx, c in enumerate(row)
+        if c == "#"
+    }
+    px = img.load()
+    # red outline pass first so the fill stays clean and the bolt reads on the busy wood grain
+    for x, y in cells:
+        for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            nx, ny = x + dx, y + dy
+            if 0 <= nx < img.width and 0 <= ny < img.height and (nx, ny) not in cells:
+                px[nx, ny] = outline
+    for x, y in cells:
+        px[x, y] = color
+
+
 HOOD_RIM = (52, 52, 56, 255)
 HOOD_RIM_STICKY = (88, 152, 64, 255)
 
@@ -535,6 +573,16 @@ def build_textures(v: Vanilla):
     _draw_tripwire_hook(hook_top)
     emit("opposing_piston", **{**vanilla_set, "top": hook_top})
 
+    # ---- v4 variants ----
+
+    # 瞬时活塞 / 瞬时黏塞: lightning bolt on the plate.
+    lightning_top = src["top"].copy()
+    _draw_lightning(lightning_top)
+    lightning_sticky = src["sticky"].copy()
+    _draw_lightning(lightning_sticky)
+    emit("instant_piston", **{**vanilla_set, "top": lightning_top})
+    emit("instant_sticky_piston", **vanilla_set, sticky=lightning_sticky)
+
     return out
 
 # ---------------------------------------------------------------- variants metadata
@@ -583,6 +631,9 @@ VARIANTS = [
     ("deferred_piston", False, False, "plate"),
     ("deferred_sticky_piston", True, False, "plate"),
     ("opposing_piston", False, False, "plate"),
+    # ---- v4 ----
+    ("instant_piston", False, False, "plate"),
+    ("instant_sticky_piston", True, False, "plate"),
 ]
 
 LANG_EN = {
@@ -624,6 +675,8 @@ LANG_EN = {
     "deferred_piston": "Deferred Piston",
     "deferred_sticky_piston": "Deferred Sticky Piston",
     "opposing_piston": "Opposing Piston",
+    "instant_piston": "Instant Piston",
+    "instant_sticky_piston": "Instant Sticky Piston",
 }
 
 # The gamerule's display name. The key mirrors GameRule#getDescriptionId (gamerule.<ns>.<path>)
@@ -678,6 +731,8 @@ LANG_ZH = {
     "deferred_piston": "全更新置后活塞",
     "deferred_sticky_piston": "全更新置后黏塞",
     "opposing_piston": "对推活塞",
+    "instant_piston": "瞬时活塞",
+    "instant_sticky_piston": "瞬时黏塞",
 }
 
 FACING_ROT = {
@@ -1854,6 +1909,11 @@ RECIPES = [
     ("deferred_sticky_piston", "shapeless",
      ["piston_diversified:deferred_piston", "minecraft:slime_ball"], None),
     ("opposing_piston", "shapeless", ["minecraft:piston", "minecraft:tripwire_hook"], None),
+
+    # ---- v4 recipes ----
+    ("instant_piston", "shapeless", ["minecraft:piston", "minecraft:lightning_rod"], None),
+    ("instant_sticky_piston", "shapeless",
+     ["piston_diversified:instant_piston", "minecraft:slime_ball"], None),
 ]
 
 # Recipes whose result differs from the file name (one block, several recipe files).
@@ -1989,7 +2049,7 @@ def gen_version_trees():
             "id": "${id}",
             "version": "${version}",
             "name": "${name}",
-            "description": "Adds 38 piston variants: v1 batch (honey, projectile, chain, loop, wind charge, silent, recoil, end rod, skull, directional QC, observer, redstone end rod, long push, weak, fast), v2 batch (potato, pickaxe, recursive, turn push, wall merge, 0-tick, gravity, strong I-III) and v3 batch (hooded, hooded sticky, deferred, deferred sticky, opposing).",
+            "description": "Adds 40 piston variants: v1 batch (honey, projectile, chain, loop, wind charge, silent, recoil, end rod, skull, directional QC, observer, redstone end rod, long push, weak, fast), v2 batch (potato, pickaxe, recursive, turn push, wall merge, 0-tick, gravity, strong I-III), v3 batch (hooded, hooded sticky, deferred, deferred sticky, opposing) and v4 batch (instant, instant sticky).",
             "authors": ["ZCode"],
             "license": "WTFPL",
             "icon": f"assets/{NS}/icon.png",
@@ -2021,7 +2081,13 @@ def gen_version_trees():
                 #   a piston's move emits into the 全更新置后 batch instead of dispatching them
                 "BlockStateBaseMixin",
                 "BootstrapMixin",
+                # CollectingNeighborUpdaterMixin: tracks the outer neighbor-update loop so the
+                #   instant-piston cascade stays open until queued updates drain
+                "CollectingNeighborUpdaterMixin",
                 "FallingBlockEntityAccessor",
+                # LevelSetBlockMixin: records every block change made during an instant-piston
+                #   cascade for the Superko-like repetition guard
+                "LevelSetBlockMixin",
                 # MovingPistonBlockMixin: lets the client build that entity at all — vanilla's
                 #   newBlockEntity returns null, and handleBlockEntityData drops a packet for an
                 #   entity that does not exist yet
